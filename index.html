@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Task planner</title>
+<meta name="description" content="A personal task planner: All tasks, Today, Follow Up and a daily catch-up pick for friends and family.">
+<meta name="theme-color" content="#2f5bff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Planner">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preload" href="vendor/jakarta.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header>
+  <div class="w hw">
+    <div class="tile" aria-hidden="true"><span id="mo"></span><b id="num"></b></div>
+    <div><div id="greet">Hello</div><div id="day"></div><div id="prog"></div></div>
+    <div class="ring" role="img" id="ringw" aria-label="Today's progress"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" stroke="#151a2b26"/><circle id="rg" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="169.6"/></svg><span id="rt">–</span></div>
+  </div>
+</header>
+
+<div class="w">
+<div class="addc">
+<form id="add" autocomplete="off">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  <input id="q" placeholder="Add to All tasks…" aria-label="New task" enterkeyhint="done">
+  <button id="mic" type="button" hidden aria-pressed="false" aria-label="Dictate a task" title="Dictate a task"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
+  <button id="cat" type="button" data-c="work" aria-label="New tasks are Work tasks. Tap to switch to Personal" title="Switch between Work and Personal"><span>Work</span></button>
+  <button id="go" type="submit" aria-label="Add task"><span>Add</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+</form>
+</div>
+<div id="hint">New tasks go to <b>All tasks</b> as <b>Work</b> or <b>Personal</b> (tap the colour button, or type <b>#work</b> / <b>#personal</b>) · <b>!</b> for important · press <b>N</b> to add</div>
+
+<nav role="tablist" aria-label="Task lists">
+  <button role="tab" data-v="all" aria-selected="false">All<span class="lg"> tasks</span><small id="c-all"></small></button>
+  <button role="tab" data-v="today" aria-selected="true">Today<small id="c-today"></small></button>
+  <button role="tab" data-v="follow" aria-selected="false">Follow Up<small id="c-follow"></small></button>
+  <button role="tab" data-v="people" aria-selected="false">People<small id="c-people"></small></button>
+</nav>
+
+<section id="list" aria-live="polite"><div class="empty">Loading your tasks…</div></section>
+<div id="foot"><span id="status"></span><span id="actions"></span></div>
+</div>
+
+<div id="toast" role="status"><span id="tmsg"></span><button id="undo">Undo</button></div>
+
+<dialog id="settings" aria-labelledby="sett"><div class="sh" id="shb"></div></dialog>
+<input type="file" id="importf" accept="application/json,.json" hidden>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
