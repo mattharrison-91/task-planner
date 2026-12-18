@@ -19,6 +19,11 @@ alter table public.items add constraint items_kind_check
 
 alter table public.items enable row level security;
 
+-- Table access: signed-in people only (row-level security below still limits each to their own rows).
+-- Strangers who aren't signed in get nothing at all.
+revoke all on public.items from anon;
+grant select, insert, update, delete on public.items to authenticated;
+
 drop policy if exists "Own items: read"   on public.items;
 drop policy if exists "Own items: add"    on public.items;
 drop policy if exists "Own items: change" on public.items;
