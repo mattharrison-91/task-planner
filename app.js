@@ -12,7 +12,7 @@ const dayName=s=>{if(s===shift(-1))return'yesterday';const d=pISO(s),n=(pISO(tod
 const uid=p=>(p||'t')+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
-let tasks=new Map(),people=new Map(),draws=new Map();
+let tasks=new Map(),people=new Map(),draws=new Map(),jobs=new Map(),bibles=new Map(),bib=null,bOpen=false;
 let view='today',justId=null,newIds=new Set(),picking=false,lastGone=null,pGroup='friend',undoP=null;
 const sel=new Set();
 
@@ -21,9 +21,11 @@ const sel=new Set();
    and every change is queued and pushed to Supabase when signed in.
    ====================================================================== */
 const LKEY='planner.data.v1',QKEY='planner.queue.v1';
-const MAPS={task:()=>tasks,person:()=>people,draw:()=>draws};
-function loadLocal(){try{const d=JSON.parse(lsGet(LKEY)||'{}');tasks=new Map((d.tasks||[]).map(x=>[x.id,x]));people=new Map((d.people||[]).map(x=>[x.id,x]));draws=new Map((d.draws||[]).map(x=>[x.id,x]))}catch(e){}}
-function saveLocal(){lsSet(LKEY,JSON.stringify({tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()]}))}
+const MAPS={task:()=>tasks,person:()=>people,draw:()=>draws,job:()=>jobs,bible:()=>bibles};
+const KINDS=Object.keys(MAPS);
+const syncBib=()=>{const b=bibles.get('plan');bib=b?(({id,...x})=>x)(b):null};
+function loadLocal(){try{const d=JSON.parse(lsGet(LKEY)||'{}');tasks=new Map((d.tasks||[]).map(x=>[x.id,x]));people=new Map((d.people||[]).map(x=>[x.id,x]));draws=new Map((d.draws||[]).map(x=>[x.id,x]));jobs=new Map((d.jobs||[]).map(x=>[x.id,x]));bibles=new Map((d.bibles||[]).map(x=>[x.id,x]))}catch(e){}syncBib()}
+function saveLocal(){lsSet(LKEY,JSON.stringify({tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bibles:[...bibles.values()]}))}
 let queue=[];try{queue=JSON.parse(lsGet(QKEY)||'[]')}catch(e){}
 const saveQ=()=>lsSet(QKEY,JSON.stringify(queue));
 function enqueue(op){queue=queue.filter(q=>!(q.kind===op.kind&&q.id===op.id));queue.push(op);saveQ();flushSoon()}
@@ -46,7 +48,7 @@ async function initSync(){
 async function onUser(){
   if(chan){sb.removeChannel(chan);chan=null}
   pulled=false;
-  if(!user){setSync('signedout');ensureDraw();render();return}
+  if(!user){setSync('signedout');ensureDraw();ensureJobs();render();return}
   const last=lsGet('planner.uid');
   if(last&&last!==user.id){tasks.clear();people.clear();draws.clear();queue=[];saveQ();saveLocal()}
   lsSet('planner.uid',user.id);
@@ -63,11 +65,11 @@ async function pull(){
     if(error){setSync('error',error.message);return}
     rows.push(...data);if(data.length<1000)break;
   }
-  const fresh={task:new Map(),person:new Map(),draw:new Map()};
+  const fresh=Object.fromEntries(KINDS.map(k=>[k,new Map()]));
   for(const r of rows)if(fresh[r.kind])fresh[r.kind].set(r.id,{...r.data,id:r.id});
   for(const q of queue){if(!fresh[q.kind])continue;if(q.op==='put')fresh[q.kind].set(q.id,q.data);else fresh[q.kind].delete(q.id)}
-  tasks=fresh.task;people=fresh.person;draws=fresh.draw;saveLocal();pulled=true;
-  setSync(queue.length?'syncing':'synced');ensureDraw();render();
+  tasks=fresh.task;people=fresh.person;draws=fresh.draw;jobs=fresh.job;bibles=fresh.bible;syncBib();saveLocal();pulled=true;
+  setSync(queue.length?'syncing':'synced');ensureDraw();ensureJobs();render();
 }
 let pullT;function pullSoon(){clearTimeout(pullT);pullT=setTimeout(()=>{if(!flushing&&!queue.length)pull();else pullSoon()},600)}
 let flushT;function flushSoon(){clearTimeout(flushT);flushT=setTimeout(flush,250)}
@@ -144,7 +146,7 @@ $('#settings').addEventListener('submit',async e=>{
   if($('#settings').open){renderSettings();const ae=$('#ae');if(ae){ae.value=email;$('#ap').value=password}}
 });
 function exportData(){
-  const blob=new Blob([JSON.stringify({app:'task-planner',exported:new Date().toISOString(),tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()]},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({app:'task-planner',exported:new Date().toISOString(),tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bible:bib},null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`planner-backup-${today()}.json`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
 $('#importf').addEventListener('change',async e=>{
@@ -153,6 +155,9 @@ $('#importf').addEventListener('change',async e=>{
     for(const t of d.tasks||[])if(t&&t.id&&typeof t.title==='string'){S.put('task',t);n++}
     for(const p of d.people||[])if(p&&p.id&&typeof p.name==='string'){S.put('person',p);n++}
     for(const x of d.draws||[])if(x&&x.id&&x.pid&&!draws.has(x.id))S.put('draw',x);
+    for(const j of d.jobs||[])if(j&&j.id&&typeof j.title==='string'){S.put('job',j);n++}
+    if(d.bible&&d.bible.plan==='nav555'&&!bib){bib=d.bible;S.put('bible',{...d.bible,id:'plan'})}
+    ensureJobs();
     $('#settings').close();render();toast(`Imported ${n} item${n===1?'':'s'}`);
   }catch(err){toast('That file couldn’t be read')}
 });
@@ -196,9 +201,9 @@ if(SR){
 }
 
 /* ---------- task changes ---------- */
-function put(t,quiet){S.put('task',t);if(!quiet)render()}
+function put(t,quiet){const old=tasks.get(t.id);S.put('task',t);if(t.job&&old&&!!old.done!==!!t.done)jobDone(t);if(!quiet)render()}
 function upd(id,ch){const t=tasks.get(id);if(t)put({...t,...ch})}
-function del(id){const t=tasks.get(id);if(!t)return;S.del('task',id);sel.delete(id);render();lastGone=t;toast('Deleted “'+t.title.slice(0,30)+'”',true)}
+function del(id){const t=tasks.get(id);if(!t)return;if(t.job&&!t.done)jobSkip(t);S.del('task',id);sel.delete(id);render();lastGone=t;toast('Deleted “'+t.title.slice(0,30)+'”',true)}
 
 /* ---------- rendering ---------- */
 const I={
@@ -213,15 +218,17 @@ const cls=t=>`t c-${catOf(t)}${t.pri?' hi':''}${t.done?' dn':''}${t.id===justId?
 const tag=t=>`<button class="tag ${catOf(t)}" data-a="cat" aria-label="${CATN[catOf(t)]} task. Tap to switch" title="Switch Work / Personal">${CATN[catOf(t)]}</button>`;
 const star=t=>`<button class="ib star" data-a="star" aria-pressed="${!!t.pri}" aria-label="Important" title="Important">${I.star}</button>`;
 const delB=`<button class="ib del" data-a="del" aria-label="Delete" title="Delete">${I.del}</button>`;
-const rowAll=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${t.due?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts">${star(t)}<button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button>${delB}</div></li>`;
-const rowToday=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}</div></div><div class="acts">${t.done?'':star(t)+`<button class="ib" data-a="all" aria-label="Move back to All tasks" title="Move back to All tasks">${I.back}</button>`}${delB}</div></li>`;
+const repB=t=>t.job?`<span class="rep" title="House job"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/></svg>${esc(jobs.get(t.job)?every(jobs.get(t.job)):'House job')}</span>`:'';
+const rowAll=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}${t.due?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts">${star(t)}<button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button>${delB}</div></li>`;
+const rowToday=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}</div></div><div class="acts">${t.done?'':star(t)+`<button class="ib" data-a="all" aria-label="Move back to All tasks" title="Move back to All tasks">${I.back}</button>`}${delB}</div></li>`;
 const rowDone=t=>{const dd=iso(new Date(t.doneAt||Date.now()));return`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<span class="meta">${t.closed?'Closed':'Done'} ${esc(dd===today()?'today':dayName(dd))}</span></div><div class="acts">${delB}</div></li>`};
-const rowFollow=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${tag(t)}<span class="meta late">Not finished ${esc(dayName(t.due))}</span></div><div class="acts"><button class="chip today" data-a="today">Do today</button><button class="chip" data-a="all">Back to All tasks</button><button class="chip" data-a="close">Close it off</button>${delB}</div></div></li>`;
+const rowFollow=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}<span class="meta late">Not finished ${esc(dayName(t.due))}</span></div><div class="acts"><button class="chip today" data-a="today">Do today</button><button class="chip" data-a="all">Back to All tasks</button><button class="chip" data-a="close">Close it off</button>${delB}</div></div></li>`;
 const group=(h,a,r,extra='')=>a.length?`<h3><span>${esc(h)}</span><span>${a.length}</span></h3><ul class="${extra}">${a.map(r).join('')}</ul>`:'';
 const ART={
  today:'<svg width="96" height="80" viewBox="0 0 96 80"><circle cx="48" cy="42" r="22" fill="var(--sun)"/><g stroke="var(--coral)" stroke-width="5" stroke-linecap="round"><path d="M48 6v6M48 72v4M12 42h6M78 42h6M22 16l4 4M70 64l4 4M74 16l-4 4M26 64l-4 4"/></g><path d="M38 42l7 7 13-14" fill="none" stroke="#151a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
  all:'<svg width="96" height="80" viewBox="0 0 96 80"><rect x="22" y="8" width="52" height="64" rx="10" fill="var(--blue)"/><rect x="32" y="22" width="32" height="6" rx="3" fill="#fff"/><rect x="32" y="36" width="24" height="6" rx="3" fill="#fff9"/><rect x="32" y="50" width="28" height="6" rx="3" fill="#fff9"/><circle cx="76" cy="14" r="9" fill="var(--sun)"/></svg>',
  people:'<svg width="96" height="80" viewBox="0 0 96 80"><circle cx="36" cy="30" r="14" fill="var(--coral)"/><path d="M12 70a24 22 0 0148 0z" fill="var(--coral)"/><circle cx="62" cy="34" r="12" fill="var(--pers)"/><path d="M42 70a20 19 0 0140 0z" fill="var(--pers)"/><circle cx="80" cy="14" r="8" fill="var(--sun)"/></svg>',
+ house:'<svg width="96" height="80" viewBox="0 0 96 80"><path d="M16 40L48 14l32 26v32H16z" fill="#8a5cf6"/><rect x="40" y="50" width="16" height="22" rx="3" fill="#fff"/><circle cx="78" cy="18" r="9" fill="var(--sun)"/><path d="M10 72h76" stroke="var(--coral)" stroke-width="5" stroke-linecap="round"/></svg>',
  follow:'<svg width="96" height="80" viewBox="0 0 96 80"><path d="M14 20h50a8 8 0 018 8v22a8 8 0 01-8 8H36l-14 12V58h-8a8 8 0 01-8-8V28a8 8 0 018-8z" fill="var(--sun)"/><path d="M27 39l7 7 13-14" fill="none" stroke="#151a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="18" r="10" fill="var(--coral)"/></svg>'};
 const emptyBox=(k,b,p)=>`<div class="empty">${ART[k]}<b>${b}</b>${p}</div>`;
 function picker(first){
@@ -233,6 +240,49 @@ function picker(first){
 function counts(){const v=[...tasks.values()],t=today();return{all:v.filter(isAll).length,today:v.filter(isToday).length,follow:v.filter(isFollow).length,done:v.filter(x=>x.done).length,doneToday:v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t).length}}
 const cheer=(d,t)=>!t?'Nothing planned for today':d===t?`All ${t} done — nice work!`:d===0?`${t} planned for today`:d/t<.5?`${d} of ${t} done · warming up`:`${d} of ${t} done · nearly there`;
 
+/* ---------- Bible reading: The Navigators 5x5x5 New Testament plan — 5 minutes a day, 5 days a week, 5 ways to dig deeper ---------- */
+const BOOKS='Mark 16|Acts 28|Hebrews 13|Galatians 6|James 5|Matthew 28|Romans 16|Ephesians 6|Philippians 4|Colossians 4|Philemon 1|Luke 24|1 Corinthians 16|2 Corinthians 13|1 Timothy 6|2 Timothy 4|Titus 3|1 John 5|2 John 1|3 John 1|1 Peter 5|John 21|1 Thessalonians 5|2 Thessalonians 3|2 Peter 3|Jude 1|Revelation 22'.split('|').map(x=>{const i=x.lastIndexOf(' ');return[x.slice(0,i),+x.slice(i+1)]});
+const CH=[];BOOKS.forEach(([b,n])=>{for(let c=1;c<=n;c++)CH.push([b,c])});
+const PLAN_DAYS=CH.length; // 260 chapters = 52 weeks x 5 days
+const reading=i=>{const[b,c]=CH[i]||CH[CH.length-1];return BOOKS.find(x=>x[0]===b)[1]===1?b:`${b} ${c}`};
+const DIG=[['Underline it','Mark the key words and phrases that stand out to you.'],['Say it your way','Rewrite a verse or two in your own words.'],['Ask questions','Who, what, why, when, where, how? Jot down your answers.'],['Find the big idea','What is the main point of this chapter?'],['Live it','How could your life be different today because of what you read?']];
+const isGrace=d=>{const w=pISO(d).getDay();return w===0||w===6};
+function readingDaysThrough(start,end){if(end<start)return 0;let n=0;const x=pISO(start),e=pISO(end);while(x<=e){const w=x.getDay();if(w&&w<6)n++;x.setDate(x.getDate()+1)}return n}
+const BVER=['NIV','ESV','NLT','CSB','NKJV','NRSVA'];
+const bLink=(r,v)=>'https://www.biblegateway.com/passage/?search='+encodeURIComponent(r)+'&version='+encodeURIComponent(v);
+function bibleCard(){if(!dataReady())return'';const book='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 21V5M19 19v2H6M12 7v6M9.5 9.5h5"/></svg>';
+  if(!bib||bib.plan!=='nav555')return`<div class="bib"><div class="bk" aria-hidden="true">${book}</div><div><small>Navigators 5x5x5 plan</small><h4>The New Testament in a year</h4><span class="meta">5 minutes a day · 5 days a week · 5 ways to dig deeper. One chapter a day, starting in Mark. Saturdays and Sundays are grace and prayer days.</span></div><div class="cbtn"><button class="btn gold" data-a="bstart">Start today</button></div></div>`;
+  const t0=today(),done=+bib.done||0,ver=bib.ver||'NIV',exp=Math.min(PLAN_DAYS,readingDaysThrough(bib.start,t0)),readToday=(bib.log||[]).filter(x=>x.d===t0).length,grace=isGrace(t0),gap=exp-done;
+  if(done>=PLAN_DAYS)return`<div class="bib"><div class="bk" aria-hidden="true">${book}</div><div><small>Bible reading plan</small><h4>You read the whole New Testament!</h4><span class="meta ok">All ${PLAN_DAYS} chapters done</span></div><div class="cbtn"><button class="btn" data-a="brestart">Start again</button></div></div>`;
+  const r=reading(done),link=`<a href="${esc(bLink(r,ver))}" target="_blank" rel="noopener">${esc(r)}</a>`;
+  let label,head,meta,btns;
+  if(readToday&&gap<=0){label='Today’s Bible reading';const last=(bib.log||[]).filter(x=>x.d===t0).map(x=>reading(x.i)).join('; ');head=esc(last);meta='<span class="ok">Done for today ✓</span>';btns=`<button class="btn" data-a="bundo">Undo</button><button class="btn" data-a="bread">Read ahead: ${esc(r)}</button>`}
+  else if(grace&&gap<=0){label=pISO(t0).getDay()===0?'Sunday · grace and prayer day':'Saturday · grace and prayer day';head='Rest, pray and reflect';meta='<span class="ok">You’re up to date</span> · next: '+esc(r);btns=`<button class="btn" data-a="bread">Read ahead</button>`}
+  else{label=grace?'Grace day · catch up':'Today’s Bible reading';head=link;const dg=DIG[done%5];meta=gap>1?`<span class="behind">${gap} readings to catch up</span>${grace?'':' · the weekend grace days are there for that'}`:gap===1&&grace?'<span class="behind">1 reading to catch up</span>':'Week '+(Math.floor(done/5)+1)+', day '+(done%5+1)+' of 5';meta+=`<br><b>Dig deeper · ${dg[0]}:</b> ${dg[1]}`;btns=`<button class="btn gold" data-a="bread">✓ Read</button>${readToday?'<button class="btn" data-a="bundo">Undo</button>':''}`}
+  const pct=Math.round(100*done/PLAN_DAYS),endD=(()=>{const x=pISO(bib.start);let n=0;while(n<PLAN_DAYS){const w=x.getDay();if(w&&w<6)n++;if(n<PLAN_DAYS)x.setDate(x.getDate()+1)}return x.toLocaleDateString('en-AU',{month:'long',year:'numeric'})})();
+  const prog=bOpen?`<div class="bprog"><div><b>5 ways to dig deeper</b> — pick one or more each day:<ol style="margin:4px 0 0;padding-left:20px">${DIG.map(d=>`<li><b>${d[0]}:</b> ${d[1]}</li>`).join('')}</ol></div><div class="bar"><i style="width:${Math.max(pct,done?1:0)}%"></i></div><div>${done} of ${PLAN_DAYS} chapters · week ${Math.min(52,Math.floor(done/5)+1)} of 52 · ${pct}% · started ${esc(pISO(bib.start).toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))} · finishes ${esc(endD)} on schedule</div><div class="r"><label for="bver">Translation</label><select id="bver">${BVER.map(v=>`<option${v===ver?' selected':''}>${v}</option>`).join('')}</select><button class="btn" data-a="brestart">Restart plan</button></div></div>`:'';
+  return`<div class="bib"><div class="bk" aria-hidden="true">${book}</div><div><small>${label}</small><h4>${head}</h4><span class="meta">${meta}</span></div><div class="cbtn">${btns}<button class="btn" data-a="bmore" aria-expanded="${bOpen}">${bOpen?'Less':'Progress'}</button></div>${prog}</div>`}
+function bSave(n){bib=n;S.put('bible',{...n,id:'plan'});render()}
+/* ---------- house jobs: repeating chores that add themselves to Today ---------- */
+const UNITS={day:['day','days'],week:['week','weeks'],month:['month','months']};
+const every=j=>{const n=Math.max(1,parseInt(j.every)||1),u=UNITS[j.unit]?j.unit:'week';return n===1?(u==='day'?'Every day':u==='week'?'Every week':'Every month'):`Every ${n} ${UNITS[u][1]}`};
+function addI(d,n,u){const x=pISO(d);if(u==='month'){const day=x.getDate();x.setDate(1);x.setMonth(x.getMonth()+n);x.setDate(Math.min(day,new Date(x.getFullYear(),x.getMonth()+1,0).getDate()))}else x.setDate(x.getDate()+n*(u==='week'?7:1));return iso(x)}
+const jobTask=j=>[...tasks.values()].find(t=>t.job===j.id&&!t.done);
+function ensureJobs(){if(!dataReady())return;const t0=today();let made=0;for(const j of jobs.values()){if(!j.next||j.next>t0||jobTask(j))continue;const id='j'+j.id+'_'+j.next.replace(/-/g,'');if(tasks.has(id))continue;
+  const t={id,title:j.title,due:t0,pri:0,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};S.put('task',t);made++}if(made)render()}
+function jobDone(t){const j=jobs.get(t.job);if(!j)return;let n;if(t.done)n={...j,prevNext:j.next,prevLast:j.last||null,last:today(),next:addI(today(),+j.every||1,j.unit)};else n={...j,next:j.prevNext||j.next,last:j.prevLast||null};S.put('job',n)}
+function jobSkip(t){const j=jobs.get(t.job);if(!j)return;const n={...j,next:addI(today(),+j.every||1,j.unit)};S.put('job',n)}
+const jIcon='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>';
+const PRESETS=[['Clean the shower',1,'month'],['Change the bed sheets',1,'week'],['Take the bins out',1,'week'],['Vacuum the house',1,'week'],['Clean the fridge',1,'month'],['Water the plants',3,'day']];
+let jEdit=null;
+function houseView(){const a=[...jobs.values()].sort((x,y)=>(x.next||'')<(y.next||'')?-1:1),e=jEdit&&jobs.get(jEdit);
+  const form=`<form class="jform" id="jform" autocomplete="off"><input id="jt" placeholder="A house job, e.g. Clean the shower" aria-label="House job" value="${e?esc(e.title):''}"><div class="r"><span>Every</span><input type="number" id="jn" min="1" max="365" value="${e?+e.every:1}" aria-label="How many"><select id="ju" aria-label="Days, weeks or months">${Object.keys(UNITS).map(u=>`<option value="${u}"${(e?e.unit:'week')===u?' selected':''}>${UNITS[u][1]}</option>`).join('')}</select><span>starting</span><input type="date" id="jd" value="${esc(e?e.next||today():today())}" aria-label="First time"></div><div class="r" style="justify-content:space-between">${e?'<button class="btn" type="button" data-a="jcancel">Cancel</button>':`<div class="presets">${PRESETS.filter(p=>![...jobs.values()].some(j=>j.title===p[0])).slice(0,4).map((p,i)=>`<button type="button" data-a="jpre" data-i="${PRESETS.indexOf(p)}">+ ${esc(p[0])}</button>`).join('')}</div>`}<button class="btn p" type="submit">${e?'Save':'Add job'}</button></div></form>`;
+  if(!a.length)return form+emptyBox('house','Set up your house jobs','Add chores with how often they repeat. Each one lands in Today, as a Personal task, on the day it’s due.');
+  return form+`<h3><span>House jobs</span><span>${a.length}</span></h3><ul>`+a.map(j=>{const open=jobTask(j),due=j.next&&j.next<=today();
+    const when=open?`<span class="due">In ${open.due===today()?'Today':open.due?'Follow Up':'All tasks'}</span>`:due?'<span class="due">Due today</span>':`Next: ${esc(pISO(j.next).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}`;
+    const last=j.last?` · Last done ${esc(dayName(j.last)==='yesterday'?'yesterday':j.last===today()?'today':pISO(j.last).toLocaleDateString('en-AU',{day:'numeric',month:'short'}))}`:'';
+    return`<li class="hj" data-jid="${esc(j.id)}"><div class="ico" aria-hidden="true">${jIcon}</div><div><div class="nm">${esc(j.title)}</div><div class="meta">${esc(every(j))} · ${when}${last}</div></div><div class="acts">${open?'':`<button class="ib sun" data-a="jnow" aria-label="Add ${esc(j.title)} to Today now" title="Do it today">${I.sun}</button>`}<button class="ib" data-a="jedit" aria-label="Edit ${esc(j.title)}" title="Edit"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button class="ib del" data-a="jdel" aria-label="Remove ${esc(j.title)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
+
 /* ---------- people: a daily, weighted draw ---------- */
 const PDAYS=d=>d?Math.max(0,Math.round((pISO(today())-pISO(d))/864e5)):null;
 const initials=n=>n.trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?';
@@ -242,8 +292,9 @@ function weight(p){const n=PDAYS(p.lastContact);let w=n==null?45:Math.min(n,90)+
 function odds(){const a=[...people.values()],tot=a.reduce((s,p)=>s+weight(p),0)||1;return new Map(a.map(p=>[p.id,weight(p)/tot]))}
 function seeded(str){let h=2166136261;for(const ch of str){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);return((h^=h>>>16)>>>0)/4294967296}}
 function pick(exclude=[],salt=''){const a=[...people.values()].filter(p=>!exclude.includes(p.id)).sort((x,y)=>x.id<y.id?-1:1);if(!a.length)return null;const r=seeded(today()+salt+a.map(p=>p.id).join())(),tot=a.reduce((s,p)=>s+weight(p),0);let x=r*tot;for(const p of a){x-=weight(p);if(x<=0)return p.id}return a[a.length-1].id}
-// When signed in, wait for the first download so two devices don't each draw someone different.
-function ensureDraw(){if((user&&!pulled)||(configured()&&sync==='syncing'&&!pulled)||!people.size||draws.has(today()))return;const id=pick();if(!id)return;S.put('draw',{id:today(),pid:id,at:Date.now(),outcome:null,skipped:[]});
+// When signed in, wait for the first download so two devices don't each make their own copy of today's pick or chores.
+const dataReady=()=>!((user&&!pulled)||(configured()&&sync==='syncing'&&!pulled));
+function ensureDraw(){if(!dataReady()||!people.size||draws.has(today()))return;const id=pick();if(!id)return;S.put('draw',{id:today(),pid:id,at:Date.now(),outcome:null,skipped:[]});
   [...draws.keys()].filter(k=>(pISO(today())-pISO(k))/864e5>60).forEach(k=>S.del('draw',k))}
 function catchCard(){const d=draws.get(today());if(!d)return people.size?'':`<div class="catch"><div class="av sm" aria-hidden="true">+</div><div><small>Keep in touch</small><span class="meta">Add friends and family in <b>People</b> and one gets picked for you each day.</span></div><div class="cbtn"><button class="btn" data-a="gopeople">Add people</button></div></div>`;
   const p=people.get(d.pid);if(!p)return'';const fam=p.group==='family';
@@ -255,7 +306,7 @@ function peopleView(){const o=odds(),max=Math.max(...o.values(),0.0001),a=[...pe
   if(!a.length)return form+emptyBox('people','Who do you want to keep in touch with?','Add people above. Each day one is picked for you, and people you haven’t spoken to for a while come up more often.');
   const d=draws.get(today());
   return form+`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Sorted by who’s most due. The bar is each person’s chance of being picked next.</p>`+`<h3><span>Friends and family</span><span>${a.length}</span></h3><ul>`+a.map(p=>{const fam=p.group==='family',pc=Math.round(100*(o.get(p.id)||0)),h=(p.hist||[]).slice(-8);
-    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
+    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o==='c'?'c':'t'}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
 function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist:[...(p.hist||[])]};const n={...p,hist:[...(p.hist||[]),{d:today(),o}].slice(-12)};if(o==='c')n.lastContact=today();else n.lastTry=today();S.put('person',n);
   const d=draws.get(today());if(d&&d.pid===pid&&!d.outcome)S.put('draw',{...d,outcome:o==='c'?'contacted':'tried'})}
 
@@ -264,7 +315,7 @@ function render(){
   if(view==='today'){
     const td=sort(v.filter(isToday)),dn=v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t);
     if(configured()&&!user&&!lsGet('planner.nosync'))h+=`<div class="note"><span>Sign in to sync your tasks between your phone and computer</span><button data-a="signin">Sign in</button></div>`;
-    h+=catchCard();
+    h+=bibleCard()+catchCard();
     if(c.follow)h+=`<div class="note"><span>${c.follow} unfinished from before ${c.follow===1?'needs':'need'} a decision</span><button data-a="gofollow">Review</button></div>`;
     if(!td.length&&!dn.length)h+=picker(true);
     else{h+=group('Today',td,rowToday)+group('Done today',dn,rowDone);h+=picking?picker(false):`<button class="more" data-a="pickopen">+ Pick more from All tasks</button>`}
@@ -273,6 +324,7 @@ function render(){
     h=a.length?group('To do',a,rowAll):emptyBox('all','A fresh start','Add a task above to get going.');
     h+=group('Completed',d,rowDone);
   }else if(view==='people'){h=peopleView();
+  }else if(view==='house'){h=houseView();
   }else{
     const f=sort(v.filter(isFollow)).sort((x,y)=>x.due<y.due?-1:x.due>y.due?1:0);
     h=f.length?`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">These were planned but not ticked off. Decide where each one goes.</p>`+group('To decide',f,rowFollow,'fu'):emptyBox('follow','Nothing to follow up','Anything planned for Today that isn’t ticked off by midnight shows up here.');
@@ -280,7 +332,7 @@ function render(){
   const pn=$('#pname')?.value;
   $('#list').innerHTML=h;
   if(pn&&$('#pname'))$('#pname').value=pn;
-  for(const k of['all','today','follow'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';
+  for(const k of['all','today','follow'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';
   const tot=c.today+c.doneToday;$('#prog').textContent=cheer(c.doneToday,tot);$('#rg').style.strokeDashoffset=169.6*(1-(tot?c.doneToday/tot:0));$('#rt').textContent=tot?Math.round(100*c.doneToday/tot)+'%':'–';$('#ringw').setAttribute('aria-label',`Today: ${c.doneToday} of ${tot} done`);
   $('#actions').innerHTML=view==='all'&&c.done?'<button id="clr">Clear completed</button>':'';
   justId=null;
@@ -291,13 +343,29 @@ document.querySelector('nav').addEventListener('click',e=>{const b=e.target.clos
 
 /* ---------- actions ---------- */
 $('#list').addEventListener('submit',e=>{if(e.target.id!=='padd')return;e.preventDefault();const v=$('#pname').value.trim().replace(/\s+/g,' ').slice(0,60);if(!v)return;const p={id:uid('p'),name:v,group:pGroup,lastContact:null,lastTry:null,hist:[],created:Date.now()};$('#pname').value='';S.put('person',p);ensureDraw();render();$('#pname')?.focus()});
+$('#list').addEventListener('submit',e=>{if(e.target.id!=='jform')return;e.preventDefault();const title=$('#jt').value.trim().replace(/\s+/g,' ').slice(0,80);if(!title)return $('#jt').focus();
+  const n=Math.max(1,Math.min(365,parseInt($('#jn').value)||1)),u=UNITS[$('#ju').value]?$('#ju').value:'week',d=/^\d{4}-\d{2}-\d{2}$/.test($('#jd').value)?$('#jd').value:today();
+  const j=jEdit&&jobs.get(jEdit)?{...jobs.get(jEdit),title,every:n,unit:u,next:d}:{id:'h'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),title,every:n,unit:u,next:d,last:null,created:Date.now()};
+  jEdit=null;S.put('job',j);ensureJobs();render();toast(d<=today()?'Added — it’s in Today now':'Added — first one '+pISO(d).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))});
 document.addEventListener('click',e=>{if(e.target.id==='pgrp'){pGroup=pGroup==='family'?'friend':'family';e.target.dataset.g=pGroup;e.target.textContent=pGroup==='family'?'Family':'Friend'}});
-$('#list').addEventListener('change',e=>{const id=e.target.dataset?.pick;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);const b=$('[data-a=plan]');if(b){b.disabled=!sel.size;b.textContent=sel.size?`Add ${sel.size} to Today`:'Add to Today'}});
+$('#list').addEventListener('change',e=>{if(e.target.id==='bver'&&bib){bSave({...bib,ver:e.target.value});return}const id=e.target.dataset?.pick;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);const b=$('[data-a=plan]');if(b){b.disabled=!sel.size;b.textContent=sel.size?`Add ${sel.size} to Today`:'Add to Today'}});
 $('#list').addEventListener('click',e=>{
   const a=e.target.closest('[data-a]')?.dataset.a,li=e.target.closest('.t'),id=li?.dataset.id,t=id&&tasks.get(id);
   if(a==='signin')return openSettings();
   if(a==='gofollow')return setView('follow');
   if(a==='gopeople')return setView('people');
+  if(a==='bstart'){bOpen=false;return bSave({plan:'nav555',start:today(),done:0,log:[],ver:bib?.ver||'NIV'})}
+  if(a==='bread'&&bib){const i=+bib.done||0;if(i>=PLAN_DAYS)return;burst(e.target.closest('button'));bSave({...bib,done:i+1,log:[...(bib.log||[]),{d:today(),i}].slice(-30)});toast('Reading logged — well done');return}
+  if(a==='bundo'&&bib){const l=[...(bib.log||[])],k=l.map(x=>x.d).lastIndexOf(today());if(k<0)return;const x=l.splice(k,1)[0];bSave({...bib,done:Math.max(0,(+bib.done||0)-1),log:l});return}
+  if(a==='bmore'){bOpen=!bOpen;return render()}
+  if(a==='brestart'){const old=bib;bSave({plan:'nav555',start:today(),done:0,log:[],ver:bib?.ver||'NIV'});toast('Plan restarted from Mark 1',false,'Undo',()=>bSave(old));return}
+  if(a==='jpre'){const p=PRESETS[+e.target.closest('[data-i]').dataset.i];if(p){$('#jt').value=p[0];$('#jn').value=p[1];$('#ju').value=p[2];$('#jt').focus()}return}
+  if(a==='jcancel'){jEdit=null;return render()}
+  const hj=e.target.closest('.hj');if(hj){const j=jobs.get(hj.dataset.jid);if(!j)return;
+    if(a==='jnow'){const t={id:'j'+j.id+'_now'+Date.now().toString(36),title:j.title,due:today(),pri:0,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};put(t);toast('Added to Today');return}
+    if(a==='jedit'){jEdit=j.id;render();$('#jt')?.focus();return}
+    if(a==='jdel'){S.del('job',j.id);render();toast('Removed '+j.title,false,'Undo',()=>{S.put('job',j);render()});return}
+    return}
   if(a==='pcontact'||a==='ptried'){const d=draws.get(today());if(d){if(a==='pcontact')burst(e.target.closest('button'));logContact(d.pid,a==='pcontact'?'c':'t');render();toast(a==='pcontact'?'Logged — nice catch-up':'Logged the try')}return}
   if(a==='predraw'){const d=draws.get(today());if(!d)return;const skipped=[...(d.skipped||[]),d.pid],nid=pick(skipped.length>=people.size?[d.pid]:skipped,String(skipped.length));if(!nid)return;S.put('draw',{...d,pid:nid,skipped});return render()}
   if(a==='pundo'){const d=draws.get(today());if(d&&undoP&&undoP.id===d.pid)S.put('person',undoP);if(d)S.put('draw',{...d,outcome:null});undoP=null;return render()}
@@ -328,7 +396,7 @@ function toast(m,undo,label,fn){$('#tmsg').textContent=m;const b=$('#undo');tAct
 $('#undo').addEventListener('click',()=>{tAct?.();tAct=null;$('#toast').classList.remove('on')});
 
 /* ---------- start ---------- */
-let lastDay=today();setInterval(()=>{if(today()!==lastDay){lastDay=today();head();ensureDraw();render()}},60000);
-loadLocal();if(configured())sync='syncing';head();showStatus();ensureDraw();render();initSync();
+let lastDay=today();setInterval(()=>{if(today()!==lastDay){lastDay=today();head();ensureDraw();ensureJobs();render()}},60000);
+loadLocal();if(configured())sync='syncing';head();showStatus();ensureDraw();ensureJobs();render();initSync();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }

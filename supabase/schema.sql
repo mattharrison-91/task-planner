@@ -1,15 +1,21 @@
 -- Task planner: run this once in Supabase → SQL Editor → New query.
--- One table holds tasks, people and the daily catch-up draws for every user.
+-- One table holds tasks, people, catch-up draws, house jobs and the Bible reading plan for every user.
+-- Safe to run again: it only adds what is missing.
 -- Row-level security means each signed-in person can only see and change their own rows.
 
 create table if not exists public.items (
   user_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
-  kind       text        not null check (kind in ('task', 'person', 'draw')),
+  kind       text        not null,
   id         text        not null,
   data       jsonb       not null default '{}'::jsonb,
   updated_at timestamptz not null default now(),
   primary key (user_id, kind, id)
 );
+
+-- Only the kinds of data the app uses.
+alter table public.items drop constraint if exists items_kind_check;
+alter table public.items add constraint items_kind_check
+  check (kind in ('task', 'person', 'draw', 'job', 'bible'));
 
 alter table public.items enable row level security;
 

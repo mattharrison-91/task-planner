@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
 <title>Task planner</title>
 <meta name="description" content="A personal task planner: All tasks, Today, Follow Up and a daily catch-up pick for friends and family.">
 <meta name="theme-color" content="#2f5bff">
@@ -43,6 +45,7 @@
   <button role="tab" data-v="today" aria-selected="true">Today<small id="c-today"></small></button>
   <button role="tab" data-v="follow" aria-selected="false">Follow Up<small id="c-follow"></small></button>
   <button role="tab" data-v="people" aria-selected="false">People<small id="c-people"></small></button>
+  <button role="tab" data-v="house" aria-selected="false">House<span class="lg"> jobs</span><small id="c-house"></small></button>
 </nav>
 
 <section id="list" aria-live="polite"><div class="empty">Loading your tasks…</div></section>
