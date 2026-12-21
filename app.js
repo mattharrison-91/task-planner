@@ -350,34 +350,35 @@ function houseView(){const a=[...jobs.values()].sort((x,y)=>(x.next||'')<(y.next
     const last=j.last?` · Last done ${esc(dayName(j.last)==='yesterday'?'yesterday':j.last===today()?'today':pISO(j.last).toLocaleDateString('en-AU',{day:'numeric',month:'short'}))}`:'';
     return`<li class="hj" data-jid="${esc(j.id)}"><div class="ico" aria-hidden="true">${jIcon}</div><div><div class="nm">${esc(j.title)}</div><div class="meta">${esc(every(j))} · ${when}${last}</div></div><div class="acts">${open?'':`<button class="ib sun" data-a="jnow" aria-label="Add ${esc(j.title)} to Today now" title="Do it today">${I.sun}</button>`}<button class="ib" data-a="jedit" aria-label="Edit ${esc(j.title)}" title="Edit"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button class="ib del" data-a="jdel" aria-label="Remove ${esc(j.title)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
 
-/* ---------- spending money: a fortnightly allowance and what's been spent ----------
-   Allowance so far = (whole fortnights since the start date + 1) x the fortnightly budget.
-   Left = allowance so far - everything spent on or after the start date. Amounts are stored in cents. */
-const BUDGET0={cents:17000,start:'2026-07-01'};
-const budget=()=>{const b=budgets.get('plan');return b&&Number.isInteger(b.cents)&&/^\d{4}-\d{2}-\d{2}$/.test(b.start)?b:BUDGET0};
+/* ---------- spending money: an allowance that builds up by the hour, minus what's been spent ----------
+   Budget so far = hours (with decimals) since midnight at the start of the start date x the budget per hour.
+   The budget per hour comes from the amount and how often you get it (e.g. $170 a fortnight = 170 / 336 hours).
+   Left = budget so far - everything spent on or after the start date. Amounts are stored in cents. */
+const FREQ={day:['day',24],week:['week',168],fortnight:['fortnight',336],month:['month',730.5],year:['year',8766]}; // month = 365.25 / 12 days
+const BUDGET0={cents:17000,per:'fortnight',start:'2026-07-01'};
+const budget=()=>{const b=budgets.get('plan');return b&&Number.isInteger(b.cents)&&/^\d{4}-\d{2}-\d{2}$/.test(b.start)?{...b,per:FREQ[b.per]?b.per:'fortnight'}:BUDGET0};
 const money=c=>{const n=Math.abs(c)/100;return(c<0?'−':'')+'$'+n.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})};
 const toCents=v=>{const n=Number(String(v).replace(/[$,\s]/g,''));return Number.isFinite(n)?Math.round(n*100):NaN};
 let mSet=false,mAsOf=new Date();
-function budgetNow(now=new Date()){const b=budget(),st=pISO(b.start),d0=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-  const days=Math.round((d0-st)/864e5),f=days<0?0:Math.floor(days/14)+1;
-  const allow=f*b.cents,spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
-  const fStart=f?new Date(st.getFullYear(),st.getMonth(),st.getDate()+(f-1)*14):null,next=new Date(st.getFullYear(),st.getMonth(),st.getDate()+f*14);
-  const thisF=fStart?[...spends.values()].filter(x=>x.date>=iso(fStart)&&x.date<=today()).reduce((a,x)=>a+x.cents,0):0;
-  return{b,f,allow,spent,left:allow-spent,fStart,next,inDays:Math.round((next-d0)/864e5),thisF}}
+function budgetNow(now=new Date()){const b=budget(),st=pISO(b.start),ph=b.cents/FREQ[b.per][1];
+  const hours=Math.max(0,(now-st)/36e5),allow=Math.round(hours*ph);
+  const spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
+  const from=iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()-6)),week=[...spends.values()].filter(x=>x.date>=from&&x.date>=b.start).reduce((a,x)=>a+x.cents,0);
+  return{b,ph,hours,allow,spent,left:allow-spent,week,started:now>=st}}
 function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.left<0;
   const fmtD=d=>d.toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
   const card=`<div class="mcard${neg?' neg':''}"><small>${neg?'Over budget':'Spending money left'}</small><div class="big">${money(m.left)}</div>
-    <div class="meta">${m.f?`Fortnight ${m.f} · next ${money(b.cents)} on ${esc(fmtD(m.next))} (${m.inDays===1?'tomorrow':'in '+m.inDays+' days'})`:`Your budget starts ${esc(fmtD(pISO(b.start)))}`}</div>
-    <div class="mst"><span><b>${money(m.allow)}</b>budget so far</span><span><b>${money(m.spent)}</b>spent in total</span><span><b>${money(m.thisF)}</b>spent this fortnight</span></div>
+    <div class="meta">${m.started?`${money(b.cents)} a ${FREQ[b.per][0]} = $${(m.ph/100).toFixed(4)} an hour · ${Math.floor(m.hours).toLocaleString('en-AU')} hours since ${esc(fmtD(pISO(b.start)))}`:`Your budget starts ${esc(fmtD(pISO(b.start)))}`}</div>
+    <div class="mst"><span><b>${money(m.allow)}</b>budget so far</span><span><b>${money(m.spent)}</b>spent in total</span><span><b>${money(m.week)}</b>spent in the last 7 days</span></div>
     <div class="masof">Updated ${esc(mAsOf.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'}))} · refreshes every hour<button class="lnk" data-a="mset">${mSet?'Hide budget settings':'Budget settings'}</button></div></div>`;
-  const set=mSet?`<form class="jform" id="mbud" autocomplete="off"><b>Budget</b><div class="r"><span>$</span><input id="mba" inputmode="decimal" value="${(b.cents/100).toFixed(2)}" aria-label="Budget per fortnight" style="width:110px"><span>every fortnight, starting</span><input type="date" id="mbs" value="${esc(b.start)}" aria-label="Start date"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Save budget</button></div></form>`:'';
+  const set=mSet?`<form class="jform" id="mbud" autocomplete="off"><b>Budget</b><div class="r"><span>$</span><input id="mba" inputmode="decimal" value="${(b.cents/100).toFixed(2)}" aria-label="Budget amount" style="width:110px"><span>every</span><select id="mbp" aria-label="How often">${Object.keys(FREQ).map(k=>`<option value="${k}"${b.per===k?' selected':''}>${FREQ[k][0]}</option>`).join('')}</select><span>starting</span><input type="date" id="mbs" value="${esc(b.start)}" aria-label="Start date"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Save budget</button></div></form>`:'';
   const form=`<form class="jform" id="mform" autocomplete="off"><div class="r"><span>$</span><input id="ma" data-keep inputmode="decimal" placeholder="0.00" aria-label="Amount spent" style="width:110px"><input id="mn" data-keep placeholder="What for? (optional)" aria-label="What for" style="flex:1;min-width:140px" maxlength="80"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Add spending</button></div></form>`;
   const list=[...spends.values()].sort((x,y)=>x.date<y.date?1:x.date>y.date?-1:(y.created||0)-(x.created||0));
   const rows=list.length?`<h3><span>Spending</span><span>${list.length}</span></h3><ul>`+list.slice(0,200).map(x=>`<li class="hj ms" data-sid="${esc(x.id)}"><div class="amt${x.cents<0?' ref':''}">${money(x.cents)}</div><div><div class="nm">${esc(x.note||(x.cents<0?'Refund':'Spending'))}</div><div class="meta">${esc(pISO(x.date).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short',year:'numeric'}))}${x.date<b.start?' · before your budget started, not counted':''}</div></div><div class="acts"><button class="ib del" data-a="mdel" aria-label="Remove ${esc(money(x.cents))}" title="Remove">${I.del}</button></div></li>`).join('')+'</ul>':`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Add what you spend and the total above keeps track. A minus amount (like −20) counts as a refund.</p>`;
   return card+set+form+rows}
 $('#list').addEventListener('submit',e=>{if(e.target.id==='mform'){e.preventDefault();const c=toCents($('#ma').value);if(!Number.isFinite(c)||c===0||Math.abs(c)>10000000){toast('Enter an amount, like 12.50');return $('#ma').focus()}
     const d=today();S.put('spend',{id:uid('s'),cents:c,note:$('#mn').value.trim().replace(/\s+/g,' ').slice(0,80),date:d,created:Date.now()});$('#ma').value='';$('#mn').value='';mAsOf=new Date();render();toast(`${c<0?'Refund':'Spent'} ${money(Math.abs(c))} · ${money(budgetNow().left)} left`);$('#ma')?.focus();return}
-  if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();S.put('budget',{id:'plan',cents:c,start:st});mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
+  if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();S.put('budget',{id:'plan',cents:c,per:FREQ[$('#mbp').value]?$('#mbp').value:'fortnight',start:st});mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
 
 /* ---------- people: a daily, weighted draw ---------- */
 const PDAYS=d=>d?Math.max(0,Math.round((pISO(today())-pISO(d))/864e5)):null;
