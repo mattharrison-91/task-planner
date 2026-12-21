@@ -1,6 +1,6 @@
 # Task planner
 
-A personal task planner you install on your iPhone and your computer. It has All tasks (with priorities E, 1, 2, 3), Today, a “Plan with Claude” chat, a daily catch-up pick for friends and family, repeating house jobs, and the Navigators 5x5x5 New Testament reading plan. It works offline, and once you sign in it syncs between devices through your own free Supabase project.
+A personal task planner you install on your iPhone and your computer. It has All tasks (with priorities E, 1, 2, 3), Today, a “Plan with Claude” chat, a daily catch-up pick for friends and family, repeating house jobs, a fortnightly spending-money tracker, and the Navigators 5x5x5 New Testament reading plan. It works offline, and once you sign in it syncs between devices through your own free Supabase project.
 
 ## 1. Set up sync (one time, about 5 minutes)
 
@@ -33,6 +33,12 @@ The **Plan with Claude** button (top of All tasks) lets you talk through what's 
 3. **Edge Functions → Deploy a new function → Via editor**. Name it exactly `plan-tasks`, replace the sample code with everything in [`supabase/functions/plan-tasks/index.ts`](supabase/functions/plan-tasks/index.ts), and press **Deploy**. Leave **Verify JWT** on, so only people signed in to your planner can use it.
 
 The key stays on Supabase's servers. When you send a message, the app passes your words and your open task titles to the function, which asks Claude and sends back suggestions. Nothing is added until you tick tasks and tap **Add**.
+
+## Spending money
+
+The **Money** tab shows how much spending money you have left. Your budget so far is (whole fortnights since the start date + 1) × your fortnightly budget, minus everything you've spent since the start date. It refreshes every hour. Change the amount and start date under **Budget settings**. To log a refund, enter a minus amount (like −20).
+
+If you set up sync before the Money tab existed, run [`supabase/schema.sql`](supabase/schema.sql) once more in the SQL Editor so spending can sync.
 
 ## Updating
 

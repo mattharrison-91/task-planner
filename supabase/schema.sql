@@ -1,5 +1,5 @@
 -- Task planner: run this once in Supabase → SQL Editor → New query.
--- One table holds tasks, people, catch-up draws, house jobs and the Bible reading plan for every user.
+-- One table holds tasks, people, catch-up draws, house jobs, the Bible reading plan and spending money for every user.
 -- Safe to run again: it only adds what is missing.
 -- Row-level security means each signed-in person can only see and change their own rows.
 
@@ -15,7 +15,7 @@ create table if not exists public.items (
 -- Only the kinds of data the app uses.
 alter table public.items drop constraint if exists items_kind_check;
 alter table public.items add constraint items_kind_check
-  check (kind in ('task', 'person', 'draw', 'job', 'bible'));
+  check (kind in ('task', 'person', 'draw', 'job', 'bible', 'spend', 'budget'));
 
 alter table public.items enable row level security;
 

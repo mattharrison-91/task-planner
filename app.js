@@ -12,7 +12,7 @@ const dayName=s=>{if(s===shift(-1))return'yesterday';const d=pISO(s),n=(pISO(tod
 const uid=p=>(p||'t')+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 
-let tasks=new Map(),people=new Map(),draws=new Map(),jobs=new Map(),bibles=new Map(),bib=null,bOpen=false;
+let tasks=new Map(),people=new Map(),draws=new Map(),jobs=new Map(),bibles=new Map(),spends=new Map(),budgets=new Map(),bib=null,bOpen=false;
 let view='today',justId=null,newIds=new Set(),picking=false,lastGone=null,pGroup='friend',undoP=null;
 const sel=new Set();
 
@@ -21,11 +21,11 @@ const sel=new Set();
    and every change is queued and pushed to Supabase when signed in.
    ====================================================================== */
 const LKEY='planner.data.v1',QKEY='planner.queue.v1';
-const MAPS={task:()=>tasks,person:()=>people,draw:()=>draws,job:()=>jobs,bible:()=>bibles};
+const MAPS={task:()=>tasks,person:()=>people,draw:()=>draws,job:()=>jobs,bible:()=>bibles,spend:()=>spends,budget:()=>budgets};
 const KINDS=Object.keys(MAPS);
 const syncBib=()=>{const b=bibles.get('plan');bib=b?(({id,...x})=>x)(b):null};
-function loadLocal(){try{const d=JSON.parse(lsGet(LKEY)||'{}');tasks=new Map((d.tasks||[]).map(x=>[x.id,x]));people=new Map((d.people||[]).map(x=>[x.id,x]));draws=new Map((d.draws||[]).map(x=>[x.id,x]));jobs=new Map((d.jobs||[]).map(x=>[x.id,x]));bibles=new Map((d.bibles||[]).map(x=>[x.id,x]))}catch(e){}syncBib()}
-function saveLocal(){lsSet(LKEY,JSON.stringify({tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bibles:[...bibles.values()]}))}
+function loadLocal(){try{const d=JSON.parse(lsGet(LKEY)||'{}');tasks=new Map((d.tasks||[]).map(x=>[x.id,x]));people=new Map((d.people||[]).map(x=>[x.id,x]));draws=new Map((d.draws||[]).map(x=>[x.id,x]));jobs=new Map((d.jobs||[]).map(x=>[x.id,x]));bibles=new Map((d.bibles||[]).map(x=>[x.id,x]));spends=new Map((d.spends||[]).map(x=>[x.id,x]));budgets=new Map((d.budgets||[]).map(x=>[x.id,x]))}catch(e){}syncBib()}
+function saveLocal(){lsSet(LKEY,JSON.stringify({tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bibles:[...bibles.values()],spends:[...spends.values()],budgets:[...budgets.values()]}))}
 let queue=[];try{queue=JSON.parse(lsGet(QKEY)||'[]')}catch(e){}
 const saveQ=()=>lsSet(QKEY,JSON.stringify(queue));
 function enqueue(op){queue=queue.filter(q=>!(q.kind===op.kind&&q.id===op.id));queue.push(op);saveQ();flushSoon()}
@@ -68,7 +68,7 @@ async function pull(){
   const fresh=Object.fromEntries(KINDS.map(k=>[k,new Map()]));
   for(const r of rows)if(fresh[r.kind])fresh[r.kind].set(r.id,{...r.data,id:r.id});
   for(const q of queue){if(!fresh[q.kind])continue;if(q.op==='put')fresh[q.kind].set(q.id,q.data);else fresh[q.kind].delete(q.id)}
-  tasks=fresh.task;people=fresh.person;draws=fresh.draw;jobs=fresh.job;bibles=fresh.bible;syncBib();saveLocal();pulled=true;
+  tasks=fresh.task;people=fresh.person;draws=fresh.draw;jobs=fresh.job;bibles=fresh.bible;spends=fresh.spend;budgets=fresh.budget;syncBib();saveLocal();pulled=true;
   setSync(queue.length?'syncing':'synced');ensureDraw();ensureJobs();render();
 }
 let pullT;function pullSoon(){clearTimeout(pullT);pullT=setTimeout(()=>{if(!flushing&&!queue.length)pull();else pullSoon()},600)}
@@ -78,20 +78,21 @@ async function flush(){
   if(!navigator.onLine){setSync('offline');return}
   flushing=true;setSync('syncing');
   try{
-    while(queue.length){
-      const q=queue[0];let r;
+    const held=[];
+    while(queue.some(q=>!held.includes(q))){
+      const q=queue.find(x=>!held.includes(x));let r;
       if(q.op==='put'){const{id,...rest}=q.data;r=await sb.from('items').upsert({user_id:user.id,kind:q.kind,id:q.id,data:rest,updated_at:new Date().toISOString()})}
       else r=await sb.from('items').delete().match({user_id:user.id,kind:q.kind,id:q.id});
-      if(r.error)throw r.error;
+      if(r.error){if(r.error.code==='23514'){held.push(q);continue}throw r.error}
       queue=queue.filter(x=>x!==q);saveQ();
     }
-    setSync('synced');
+    if(held.length)setSync('error','Spending can’t sync yet: run the updated supabase/schema.sql once in Supabase (SQL Editor).');else setSync('synced');
   }catch(e){setSync(navigator.onLine?'error':'offline',e.message||String(e))}
   finally{flushing=false}
 }
 addEventListener('online',()=>{flush().then(pull)});
 addEventListener('offline',()=>user&&setSync('offline'));
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){head();if(user){flush().then(pull)}render()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){mAsOf=new Date();head();if(user){flush().then(pull)}render()}});
 setInterval(()=>{if(user&&document.visibilityState==='visible'){if(queue.length)flush();else pull()}},60000);
 
 function showStatus(){
@@ -146,7 +147,7 @@ $('#settings').addEventListener('submit',async e=>{
   if($('#settings').open){renderSettings();const ae=$('#ae');if(ae){ae.value=email;$('#ap').value=password}}
 });
 function exportData(){
-  const blob=new Blob([JSON.stringify({app:'task-planner',exported:new Date().toISOString(),tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bible:bib},null,2)],{type:'application/json'});
+  const blob=new Blob([JSON.stringify({app:'task-planner',exported:new Date().toISOString(),tasks:[...tasks.values()],people:[...people.values()],draws:[...draws.values()],jobs:[...jobs.values()],bible:bib,spends:[...spends.values()],budget:budgets.get('plan')||null},null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`planner-backup-${today()}.json`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
 }
 $('#importf').addEventListener('change',async e=>{
@@ -156,6 +157,8 @@ $('#importf').addEventListener('change',async e=>{
     for(const p of d.people||[])if(p&&p.id&&typeof p.name==='string'){S.put('person',p);n++}
     for(const x of d.draws||[])if(x&&x.id&&x.pid&&!draws.has(x.id))S.put('draw',x);
     for(const j of d.jobs||[])if(j&&j.id&&typeof j.title==='string'){S.put('job',j);n++}
+    for(const x of d.spends||[])if(x&&x.id&&Number.isInteger(x.cents)&&/^\d{4}-\d{2}-\d{2}$/.test(x.date)){S.put('spend',x);n++}
+    if(d.budget&&Number.isInteger(d.budget.cents)&&/^\d{4}-\d{2}-\d{2}$/.test(d.budget.start))S.put('budget',{...d.budget,id:'plan'});
     if(d.bible&&d.bible.plan==='nav555'&&!bib){bib=d.bible;S.put('bible',{...d.bible,id:'plan'})}
     ensureJobs();
     $('#settings').close();render();toast(`Imported ${n} item${n===1?'':'s'}`);
@@ -343,9 +346,38 @@ function houseView(){const a=[...jobs.values()].sort((x,y)=>(x.next||'')<(y.next
   const form=`<form class="jform" id="jform" autocomplete="off"><input id="jt" placeholder="A house job, e.g. Clean the shower" aria-label="House job" value="${e?esc(e.title):''}"><div class="r"><span>Every</span><input type="number" id="jn" min="1" max="365" value="${e?+e.every:1}" aria-label="How many"><select id="ju" aria-label="Days, weeks or months">${Object.keys(UNITS).map(u=>`<option value="${u}"${(e?e.unit:'week')===u?' selected':''}>${UNITS[u][1]}</option>`).join('')}</select><span>starting</span><input type="date" id="jd" value="${esc(e?e.next||today():today())}" aria-label="First time"></div><div class="r" style="justify-content:space-between">${e?'<button class="btn" type="button" data-a="jcancel">Cancel</button>':`<div class="presets">${PRESETS.filter(p=>![...jobs.values()].some(j=>j.title===p[0])).slice(0,4).map((p,i)=>`<button type="button" data-a="jpre" data-i="${PRESETS.indexOf(p)}">+ ${esc(p[0])}</button>`).join('')}</div>`}<button class="btn p" type="submit">${e?'Save':'Add job'}</button></div></form>`;
   if(!a.length)return form+emptyBox('house','Set up your house jobs','Add chores with how often they repeat. Each one lands in Today, as a Personal task, on the day it’s due.');
   return form+`<h3><span>House jobs</span><span>${a.length}</span></h3><ul>`+a.map(j=>{const open=jobTask(j),due=j.next&&j.next<=today();
-    const when=open?`<span class="due">In ${open.due===today()?'Today':open.due?'Follow Up':'All tasks'}</span>`:due?'<span class="due">Due today</span>':`Next: ${esc(pISO(j.next).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}`;
+    const when=open?`<span class="due">In ${open.due===today()?'Today':open.due?'Tomorrow':'All tasks'}</span>`:due?'<span class="due">Due today</span>':`Next: ${esc(pISO(j.next).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}`;
     const last=j.last?` · Last done ${esc(dayName(j.last)==='yesterday'?'yesterday':j.last===today()?'today':pISO(j.last).toLocaleDateString('en-AU',{day:'numeric',month:'short'}))}`:'';
     return`<li class="hj" data-jid="${esc(j.id)}"><div class="ico" aria-hidden="true">${jIcon}</div><div><div class="nm">${esc(j.title)}</div><div class="meta">${esc(every(j))} · ${when}${last}</div></div><div class="acts">${open?'':`<button class="ib sun" data-a="jnow" aria-label="Add ${esc(j.title)} to Today now" title="Do it today">${I.sun}</button>`}<button class="ib" data-a="jedit" aria-label="Edit ${esc(j.title)}" title="Edit"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button><button class="ib del" data-a="jdel" aria-label="Remove ${esc(j.title)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
+
+/* ---------- spending money: a fortnightly allowance and what's been spent ----------
+   Allowance so far = (whole fortnights since the start date + 1) x the fortnightly budget.
+   Left = allowance so far - everything spent on or after the start date. Amounts are stored in cents. */
+const BUDGET0={cents:17000,start:'2026-07-01'};
+const budget=()=>{const b=budgets.get('plan');return b&&Number.isInteger(b.cents)&&/^\d{4}-\d{2}-\d{2}$/.test(b.start)?b:BUDGET0};
+const money=c=>{const n=Math.abs(c)/100;return(c<0?'−':'')+'$'+n.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})};
+const toCents=v=>{const n=Number(String(v).replace(/[$,\s]/g,''));return Number.isFinite(n)?Math.round(n*100):NaN};
+let mSet=false,mAsOf=new Date();
+function budgetNow(now=new Date()){const b=budget(),st=pISO(b.start),d0=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  const days=Math.round((d0-st)/864e5),f=days<0?0:Math.floor(days/14)+1;
+  const allow=f*b.cents,spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
+  const fStart=f?new Date(st.getFullYear(),st.getMonth(),st.getDate()+(f-1)*14):null,next=new Date(st.getFullYear(),st.getMonth(),st.getDate()+f*14);
+  const thisF=fStart?[...spends.values()].filter(x=>x.date>=iso(fStart)&&x.date<=today()).reduce((a,x)=>a+x.cents,0):0;
+  return{b,f,allow,spent,left:allow-spent,fStart,next,inDays:Math.round((next-d0)/864e5),thisF}}
+function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.left<0;
+  const fmtD=d=>d.toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
+  const card=`<div class="mcard${neg?' neg':''}"><small>${neg?'Over budget':'Spending money left'}</small><div class="big">${money(m.left)}</div>
+    <div class="meta">${m.f?`Fortnight ${m.f} · next ${money(b.cents)} on ${esc(fmtD(m.next))} (${m.inDays===1?'tomorrow':'in '+m.inDays+' days'})`:`Your budget starts ${esc(fmtD(pISO(b.start)))}`}</div>
+    <div class="mst"><span><b>${money(m.allow)}</b>budget so far</span><span><b>${money(m.spent)}</b>spent in total</span><span><b>${money(m.thisF)}</b>spent this fortnight</span></div>
+    <div class="masof">Updated ${esc(mAsOf.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'}))} · refreshes every hour<button class="lnk" data-a="mset">${mSet?'Hide budget settings':'Budget settings'}</button></div></div>`;
+  const set=mSet?`<form class="jform" id="mbud" autocomplete="off"><b>Budget</b><div class="r"><span>$</span><input id="mba" inputmode="decimal" value="${(b.cents/100).toFixed(2)}" aria-label="Budget per fortnight" style="width:110px"><span>every fortnight, starting</span><input type="date" id="mbs" value="${esc(b.start)}" aria-label="Start date"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Save budget</button></div></form>`:'';
+  const form=`<form class="jform" id="mform" autocomplete="off"><div class="r"><span>$</span><input id="ma" data-keep inputmode="decimal" placeholder="0.00" aria-label="Amount spent" style="width:110px"><input id="mn" data-keep placeholder="What for? (optional)" aria-label="What for" style="flex:1;min-width:140px" maxlength="80"></div><div class="r" style="justify-content:space-between"><input type="date" id="md" value="${today()}" aria-label="Date spent"><button class="btn p" type="submit">Add spending</button></div></form>`;
+  const list=[...spends.values()].sort((x,y)=>x.date<y.date?1:x.date>y.date?-1:(y.created||0)-(x.created||0));
+  const rows=list.length?`<h3><span>Spending</span><span>${list.length}</span></h3><ul>`+list.slice(0,200).map(x=>`<li class="hj ms" data-sid="${esc(x.id)}"><div class="amt${x.cents<0?' ref':''}">${money(x.cents)}</div><div><div class="nm">${esc(x.note||(x.cents<0?'Refund':'Spending'))}</div><div class="meta">${esc(pISO(x.date).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short',year:'numeric'}))}${x.date<b.start?' · before your budget started, not counted':''}</div></div><div class="acts"><button class="ib del" data-a="mdel" aria-label="Remove ${esc(money(x.cents))}" title="Remove">${I.del}</button></div></li>`).join('')+'</ul>':`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Add what you spend and the total above keeps track. A minus amount (like −20) counts as a refund.</p>`;
+  return card+set+form+rows}
+$('#list').addEventListener('submit',e=>{if(e.target.id==='mform'){e.preventDefault();const c=toCents($('#ma').value);if(!Number.isFinite(c)||c===0||Math.abs(c)>10000000){toast('Enter an amount, like 12.50');return $('#ma').focus()}
+    const d=/^\d{4}-\d{2}-\d{2}$/.test($('#md').value)?$('#md').value:today();S.put('spend',{id:uid('s'),cents:c,note:$('#mn').value.trim().replace(/\s+/g,' ').slice(0,80),date:d,created:Date.now()});$('#ma').value='';$('#mn').value='';mAsOf=new Date();render();toast(`${c<0?'Refund':'Spent'} ${money(Math.abs(c))} · ${money(budgetNow().left)} left`);$('#ma')?.focus();return}
+  if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();S.put('budget',{id:'plan',cents:c,start:st});mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
 
 /* ---------- people: a daily, weighted draw ---------- */
 const PDAYS=d=>d?Math.max(0,Math.round((pISO(today())-pISO(d))/864e5)):null;
@@ -400,17 +432,18 @@ function render(){
     if(tm.length)h+=`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Tasks planned for tomorrow move into Today on their own. Anything not finished on the day comes back here as priority E.</p>`;
     h+=group('Completed',d,rowDoneAll);
   }else if(view==='people'){h=peopleView();
+  }else if(view==='money'){h=moneyView();
   }else{h=houseView()}
   const kept=[...document.querySelectorAll('#list [data-keep]')].map(x=>[x.id,x.value]),focused=document.activeElement?.closest?.('#list')?document.activeElement.id:null;
   $('#list').innerHTML=h;
   for(const[id,v]of kept){const x=document.getElementById(id);if(x&&x.value!==v)x.value=v}if(focused)document.getElementById(focused)?.focus({preventScroll:true});
-  for(const k of['all','today'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';
+  for(const k of['all','today'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';{const m=budgetNow(mAsOf);$('#c-money').textContent=spends.size||budgets.size?money(m.left).replace(/\.\d\d$/,''):'';$('#c-money').classList.toggle('neg',m.left<0)}
   const tot=c.today+c.doneToday;$('#prog').textContent=cheer(c.doneToday,tot);$('#rg').style.strokeDashoffset=169.6*(1-(tot?c.doneToday/tot:0));$('#rt').textContent=tot?Math.round(100*c.doneToday/tot)+'%':'–';$('#ringw').setAttribute('aria-label',`Today: ${c.doneToday} of ${tot} done`);
   $('#actions').innerHTML=view==='all'&&c.done?'<button id="clr">Clear completed</button>':'';
   justId=null;
   if('setAppBadge' in navigator){(c.today?navigator.setAppBadge(c.today):navigator.clearAppBadge()).catch(()=>{})}
 }
-function setView(v){view=v;picking=false;pEdit=null;document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));render();scrollTo({top:0})}
+function setView(v){view=v;mAsOf=new Date();picking=false;pEdit=null;document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));render();scrollTo({top:0})}
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v)});
 
 /* ---------- actions ---------- */
@@ -426,6 +459,8 @@ $('#list').addEventListener('click',e=>{
   const a=e.target.closest('[data-a]')?.dataset.a,li=e.target.closest('.t'),id=li?.dataset.id,t=id&&tasks.get(id);
   if(a==='signin')return openSettings();
   if(a==='chat')return openChat();
+  if(a==='mset'){mSet=!mSet;return render()}
+  if(a==='mdel'){const x=spends.get(e.target.closest('[data-sid]').dataset.sid);if(!x)return;S.del('spend',x.id);render();toast('Removed '+money(x.cents),false,'Undo',()=>{S.put('spend',x);render()});return}
   if(a==='gopeople')return setView('people');
   if(a==='bstart'){bOpen=false;return bSave({plan:'nav555',start:today(),done:0,log:[],ver:bib?.ver||'NIV'})}
   if(a==='bread'&&bib){const i=+bib.done||0;if(i>=PLAN_DAYS)return;burst(e.target.closest('button'));bSave({...bib,done:i+1,log:[...(bib.log||[]),{d:today(),i}].slice(-30)});toast('Reading logged — well done');return}
@@ -476,6 +511,8 @@ function toast(m,undo,label,fn){$('#tmsg').textContent=m;const b=$('#undo');tAct
 $('#undo').addEventListener('click',()=>{tAct?.();tAct=null;$('#toast').classList.remove('on')});
 
 /* ---------- start ---------- */
+/* the money total refreshes every hour (and whenever you come back to the app) */
+setInterval(()=>{mAsOf=new Date();if(view==='money'||spends.size)render()},3600000);
 let lastDay=today();setInterval(()=>{if(today()!==lastDay){lastDay=today();head();ensureDraw();ensureJobs();render()}},60000);
 loadLocal();if(configured())sync='syncing';head();showStatus();ensureDraw();ensureJobs();render();initSync();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
