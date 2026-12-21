@@ -123,7 +123,7 @@ ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .odds{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:12px;font-weight:600;color:var(--mut)}
 .odds i{display:block;height:6px;border-radius:3px;background:var(--pers);min-width:3px}
 .odds b{flex:1;height:6px;border-radius:3px;background:var(--soft);display:flex;overflow:hidden}
-.hist{display:flex;gap:3px;margin-left:4px}.hist span{width:8px;height:8px;border-radius:50%;box-sizing:border-box}.hist .hc{background:var(--pers)}.hist .ht{border:2px solid #E0A100}
+.hist{display:flex;gap:3px;margin-left:4px}.hist span{width:8px;height:8px;border-radius:50%;box-sizing:border-box}.hist .hc{background:var(--pers)}.hist .ht{border:2px solid #E0A100}.hist .hs{background:var(--blue)}
 #foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin:22px 4px 36px;font-size:13px;color:var(--mut)}
 #foot button{font-weight:700;color:var(--blue)}
 #inst{background:var(--blue);color:#fff!important;padding:10px 16px;border-radius:12px}

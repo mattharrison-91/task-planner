@@ -286,9 +286,12 @@ function houseView(){const a=[...jobs.values()].sort((x,y)=>(x.next||'')<(y.next
 /* ---------- people: a daily, weighted draw ---------- */
 const PDAYS=d=>d?Math.max(0,Math.round((pISO(today())-pISO(d))/864e5)):null;
 const initials=n=>n.trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase()||'?';
+// Seen in person within the last 30 days: they come up much less often, so friends you don't see regularly come first.
+const SEEN_DAYS=30,seenRecently=p=>{const n=PDAYS(p.lastSeen);return n!=null&&n<SEEN_DAYS};
+const seenText=p=>{const n=PDAYS(p.lastSeen);return n===0?'Seen in person today':n===1?'Seen in person yesterday':`Seen in person ${n} days ago`};
 const lastSpoke=p=>{const n=PDAYS(p.lastContact);return n==null?'Not contacted yet':n===0?'Spoke today':n===1?'Spoke yesterday':`Last spoke ${n} days ago`};
 // Weight grows with time since you last spoke (never contacted counts as 45 days). A recent unanswered try lowers it for a few days.
-function weight(p){const n=PDAYS(p.lastContact);let w=n==null?45:Math.min(n,90)+1;const tr=PDAYS(p.lastTry);if(tr!=null&&tr<3&&(!p.lastContact||p.lastTry>p.lastContact))w*=0.35;return Math.pow(w,1.5)}
+function weight(p){const n=PDAYS(p.lastContact);let w=n==null?45:Math.min(n,90)+1;const tr=PDAYS(p.lastTry);if(tr!=null&&tr<3&&(!p.lastContact||p.lastTry>p.lastContact))w*=0.35;if(seenRecently(p))w*=0.2;return Math.pow(w,1.5)}
 function odds(){const a=[...people.values()],tot=a.reduce((s,p)=>s+weight(p),0)||1;return new Map(a.map(p=>[p.id,weight(p)/tot]))}
 function seeded(str){let h=2166136261;for(const ch of str){h^=ch.charCodeAt(0);h=Math.imul(h,16777619)}return()=>{h=Math.imul(h^(h>>>15),2246822507);h=Math.imul(h^(h>>>13),3266489909);return((h^=h>>>16)>>>0)/4294967296}}
 function pick(exclude=[],salt=''){const a=[...people.values()].filter(p=>!exclude.includes(p.id)).sort((x,y)=>x.id<y.id?-1:1);if(!a.length)return null;const r=seeded(today()+salt+a.map(p=>p.id).join())(),tot=a.reduce((s,p)=>s+weight(p),0);let x=r*tot;for(const p of a){x-=weight(p);if(x<=0)return p.id}return a[a.length-1].id}
@@ -298,16 +301,16 @@ function ensureDraw(){if(!dataReady()||!people.size||draws.has(today()))return;c
   [...draws.keys()].filter(k=>(pISO(today())-pISO(k))/864e5>60).forEach(k=>S.del('draw',k))}
 function catchCard(){const d=draws.get(today());if(!d)return people.size?'':`<div class="catch"><div class="av sm" aria-hidden="true">+</div><div><small>Keep in touch</small><span class="meta">Add friends and family in <b>People</b> and one gets picked for you each day.</span></div><div class="cbtn"><button class="btn" data-a="gopeople">Add people</button></div></div>`;
   const p=people.get(d.pid);if(!p)return'';const fam=p.group==='family';
-  const body=d.outcome?`<span class="done-msg">${d.outcome==='contacted'?'Contacted — nice one!':'Tried — they’ll get more chances soon'}</span>`:`<span class="meta">${esc(lastSpoke(p))} · ${fam?'Family':'Friend'}</span>`;
-  const btns=d.outcome?`<button class="btn" data-a="pundo">Undo</button>`:`<button class="btn g" data-a="pcontact">✓ Contacted</button><button class="btn" data-a="ptried">Tried, no answer</button><button class="btn" data-a="predraw"${people.size<2?' disabled':''}>Someone else</button>`;
+  const body=d.outcome?`<span class="done-msg">${d.outcome==='contacted'?'Contacted — nice one!':d.outcome==='seen'?'Seen recently — nice':'Tried — they’ll get more chances soon'}</span>`:`<span class="meta">${esc(lastSpoke(p))} · ${fam?'Family':'Friend'}</span>`;
+  const btns=d.outcome?`<button class="btn" data-a="pundo">Undo</button>`:`<button class="btn g" data-a="pcontact">✓ Contacted</button><button class="btn" data-a="ptried">Tried, no answer</button><button class="btn" data-a="pseen" title="You've seen them in person in the past month">Seen recently</button><button class="btn" data-a="predraw"${people.size<2?' disabled':''}>Someone else</button>`;
   return`<div class="catch"><div class="av${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><small>Today’s catch-up</small><h4>${esc(p.name)}</h4>${body}</div><div class="cbtn">${btns}</div></div>`}
 function peopleView(){const o=odds(),max=Math.max(...o.values(),0.0001),a=[...people.values()].sort((x,y)=>weight(y)-weight(x));
   const form=`<form class="padd" id="padd" autocomplete="off"><input id="pname" placeholder="Add a friend or family member" aria-label="Name" enterkeyhint="done"><button type="button" class="grp" id="pgrp" data-g="${pGroup}">${pGroup==='family'?'Family':'Friend'}</button><button class="btn g" type="submit">Add</button></form>`;
   if(!a.length)return form+emptyBox('people','Who do you want to keep in touch with?','Add people above. Each day one is picked for you, and people you haven’t spoken to for a while come up more often.');
   const d=draws.get(today());
   return form+`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Sorted by who’s most due. The bar is each person’s chance of being picked next.</p>`+`<h3><span>Friends and family</span><span>${a.length}</span></h3><ul>`+a.map(p=>{const fam=p.group==='family',pc=Math.round(100*(o.get(p.id)||0)),h=(p.hist||[]).slice(-8);
-    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o==='c'?'c':'t'}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
-function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist:[...(p.hist||[])]};const n={...p,hist:[...(p.hist||[]),{d:today(),o}].slice(-12)};if(o==='c')n.lastContact=today();else n.lastTry=today();S.put('person',n);
+    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(seenRecently(p)?seenText(p):lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':x.o==='s'?'seen in person':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o==='c'?'c':x.o==='s'?'s':'t'}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
+function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist:[...(p.hist||[])]};const n={...p,hist:[...(p.hist||[]),{d:today(),o}].slice(-12)};if(o==='c')n.lastContact=today();else if(o==='s'){n.lastContact=today();n.lastSeen=today()}else n.lastTry=today();S.put('person',n);
   const d=draws.get(today());if(d&&d.pid===pid&&!d.outcome)S.put('draw',{...d,outcome:o==='c'?'contacted':'tried'})}
 
 function render(){
@@ -367,6 +370,11 @@ $('#list').addEventListener('click',e=>{
     if(a==='jdel'){S.del('job',j.id);render();toast('Removed '+j.title,false,'Undo',()=>{S.put('job',j);render()});return}
     return}
   if(a==='pcontact'||a==='ptried'){const d=draws.get(today());if(d){if(a==='pcontact')burst(e.target.closest('button'));logContact(d.pid,a==='pcontact'?'c':'t');render();toast(a==='pcontact'?'Logged — nice catch-up':'Logged the try')}return}
+  if(a==='pseen'){const d=draws.get(today());const p=d&&people.get(d.pid);if(!p)return;const prevP={...p,hist:[...(p.hist||[])]};
+    const n={...p,lastContact:today(),lastSeen:today(),hist:[...(p.hist||[]),{d:today(),o:'s'}].slice(-12)};S.put('person',n);
+    const skipped=[...(d.skipped||[]),d.pid],nid=pick(skipped.length>=people.size?[d.pid]:skipped,String(skipped.length));
+    S.put('draw',nid&&nid!==d.pid?{...d,pid:nid,skipped,outcome:null}:{...d,outcome:'seen'});render();
+    toast(nid&&nid!==d.pid?`Noted — here’s someone you see less`:'Noted',false,'Undo',()=>{S.put('person',prevP);S.put('draw',d);render()});return}
   if(a==='predraw'){const d=draws.get(today());if(!d)return;const skipped=[...(d.skipped||[]),d.pid],nid=pick(skipped.length>=people.size?[d.pid]:skipped,String(skipped.length));if(!nid)return;S.put('draw',{...d,pid:nid,skipped});return render()}
   if(a==='pundo'){const d=draws.get(today());if(d&&undoP&&undoP.id===d.pid)S.put('person',undoP);if(d)S.put('draw',{...d,outcome:null});undoP=null;return render()}
   const pr=e.target.closest('.pr');if(pr){const pid=pr.dataset.pid,p=people.get(pid);if(!p)return;
