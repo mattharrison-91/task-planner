@@ -210,6 +210,7 @@ const I={
  del:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
  sun:'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
  back:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
+ edit:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
  check:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
  star:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>'};
 const ck=t=>`<button class="ck" aria-label="${t.done?'Mark not done':'Complete'}: ${esc(t.title)}"></button>`;
@@ -289,6 +290,12 @@ const initials=n=>n.trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toU
 // Seen in person within the last 30 days: they come up much less often, so friends you don't see regularly come first.
 const SEEN_DAYS=30,seenRecently=p=>{const n=PDAYS(p.lastSeen);return n!=null&&n<SEEN_DAYS};
 const seenText=p=>{const n=PDAYS(p.lastSeen);return n===0?'Seen in person today':n===1?'Seen in person yesterday':`Seen in person ${n} days ago`};
+// Names: first + optional last. Older entries only have "name", so split it on the first space.
+const clean=v=>String(v||'').trim().replace(/\s+/g,' ').slice(0,40);
+const nameParts=p=>p.first!=null?{first:p.first,last:p.last||''}:(()=>{const n=clean(p.name),i=n.indexOf(' ');return i<0?{first:n,last:''}:{first:n.slice(0,i),last:n.slice(i+1)}})();
+const joinName=(f,l)=>[f,l].filter(Boolean).join(' ');
+const firstName=p=>nameParts(p).first||p.name;
+let pEdit=null,eGroup='friend';
 const lastSpoke=p=>{const n=PDAYS(p.lastContact);return n==null?'Not contacted yet':n===0?'Spoke today':n===1?'Spoke yesterday':`Last spoke ${n} days ago`};
 // Weight grows with time since you last spoke (never contacted counts as 45 days). A recent unanswered try lowers it for a few days.
 function weight(p){const n=PDAYS(p.lastContact);let w=n==null?45:Math.min(n,90)+1;const tr=PDAYS(p.lastTry);if(tr!=null&&tr<3&&(!p.lastContact||p.lastTry>p.lastContact))w*=0.35;if(seenRecently(p))w*=0.2;return Math.pow(w,1.5)}
@@ -306,11 +313,12 @@ function catchCard(){const d=draws.get(today());if(!d)return people.size?'':`<di
   const redraw=!d.outcome&&people.size>1?`<button class="redraw" data-a="predraw" aria-label="Pick someone else" title="Pick someone else"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>`:'';
   return`<div class="catch">${redraw}<div class="av${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><small>Today’s catch-up</small><h4>${esc(p.name)}</h4>${body}</div><div class="cbtn">${btns}</div></div>`}
 function peopleView(){const o=odds(),max=Math.max(...o.values(),0.0001),a=[...people.values()].sort((x,y)=>weight(y)-weight(x));
-  const form=`<form class="padd" id="padd" autocomplete="off"><input id="pname" placeholder="Add a friend or family member" aria-label="Name" enterkeyhint="done"><button type="button" class="grp" id="pgrp" data-g="${pGroup}">${pGroup==='family'?'Family':'Friend'}</button><button class="btn g" type="submit">Add</button></form>`;
+  const form=`<form class="padd" id="padd" autocomplete="off"><input id="pfirst" data-keep placeholder="First name" aria-label="First name" autocapitalize="words" enterkeyhint="next"><input id="plast" data-keep placeholder="Last name" aria-label="Last name" autocapitalize="words" enterkeyhint="done"><button type="button" class="grp" id="pgrp" data-g="${pGroup}">${pGroup==='family'?'Family':'Friend'}</button><button class="btn g" type="submit">Add</button></form>`;
   if(!a.length)return form+emptyBox('people','Who do you want to keep in touch with?','Add people above. Each day one is picked for you, and people you haven’t spoken to for a while come up more often.');
   const d=draws.get(today());
   return form+`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Sorted by who’s most due. The bar is each person’s chance of being picked next.</p>`+`<h3><span>Friends and family</span><span>${a.length}</span></h3><ul>`+a.map(p=>{const fam=p.group==='family',pc=Math.round(100*(o.get(p.id)||0)),h=(p.hist||[]).slice(-8);
-    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(seenRecently(p)?seenText(p):lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':x.o==='s'?'seen in person':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o==='c'?'c':x.o==='s'?'s':'t'}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
+    if(pEdit===p.id){const np=nameParts(p);return`<li class="pr pe" data-pid="${esc(p.id)}"><form id="pedit" autocomplete="off"><div class="r2"><label>First name<input id="efirst" data-keep value="${esc(np.first)}" autocapitalize="words" enterkeyhint="next"></label><label>Last name<input id="elast" data-keep value="${esc(np.last)}" placeholder="Optional" autocapitalize="words" enterkeyhint="done"></label></div><div class="r3"><button type="button" class="grp" id="egrp" data-g="${eGroup}">${eGroup==='family'?'Family':'Friend'}</button><span></span><button type="button" class="btn" data-a="pcancel">Cancel</button><button type="submit" class="btn g">Save</button></div></form></li>`}
+    return`<li class="pr" data-pid="${esc(p.id)}"><div class="av sm${fam?' fam':''}" aria-hidden="true">${esc(initials(p.name))}</div><div><div class="nm">${esc(p.name)}${d?.pid===p.id?' <span class="tag personal">Today</span>':''}</div><div class="meta">${fam?'Family':'Friend'} · ${esc(seenRecently(p)?seenText(p):lastSpoke(p))}</div><div class="odds"><b><i style="width:${Math.round(100*(o.get(p.id)||0)/max)}%"></i></b>${pc<1?'<1':pc}% chance${h.length?`<span class="hist" aria-label="Recent: ${h.map(x=>x.o==='c'?'contacted':x.o==='s'?'seen in person':'tried').join(', ')}">${h.map(x=>`<span class="h${x.o==='c'?'c':x.o==='s'?'s':'t'}"></span>`).join('')}</span>`:''}</div></div><div class="acts"><button class="ib" data-a="pspoke" aria-label="Spoke with ${esc(p.name)} today" title="Spoke today">${I.check}</button><button class="ib" data-a="pedit" aria-label="Edit ${esc(p.name)}" title="Edit">${I.edit}</button><button class="ib del" data-a="pdel" aria-label="Remove ${esc(p.name)}" title="Remove">${I.del}</button></div></li>`}).join('')+'</ul>'}
 function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist:[...(p.hist||[])]};const n={...p,hist:[...(p.hist||[]),{d:today(),o}].slice(-12)};if(o==='c')n.lastContact=today();else if(o==='s'){n.lastContact=today();n.lastSeen=today()}else n.lastTry=today();S.put('person',n);
   const d=draws.get(today());if(d&&d.pid===pid&&!d.outcome)S.put('draw',{...d,outcome:o==='c'?'contacted':'tried'})}
 
@@ -333,25 +341,26 @@ function render(){
     const f=sort(v.filter(isFollow)).sort((x,y)=>x.due<y.due?-1:x.due>y.due?1:0);
     h=f.length?`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">These were planned but not ticked off. Decide where each one goes.</p>`+group('To decide',f,rowFollow,'fu'):emptyBox('follow','Nothing to follow up','Anything planned for Today that isn’t ticked off by midnight shows up here.');
   }
-  const pn=$('#pname')?.value;
+  const kept=[...document.querySelectorAll('#list [data-keep]')].map(x=>[x.id,x.value]),focused=document.activeElement?.closest?.('#list')?document.activeElement.id:null;
   $('#list').innerHTML=h;
-  if(pn&&$('#pname'))$('#pname').value=pn;
+  for(const[id,v]of kept){const x=document.getElementById(id);if(x&&x.value!==v)x.value=v}if(focused)document.getElementById(focused)?.focus({preventScroll:true});
   for(const k of['all','today','follow'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';
   const tot=c.today+c.doneToday;$('#prog').textContent=cheer(c.doneToday,tot);$('#rg').style.strokeDashoffset=169.6*(1-(tot?c.doneToday/tot:0));$('#rt').textContent=tot?Math.round(100*c.doneToday/tot)+'%':'–';$('#ringw').setAttribute('aria-label',`Today: ${c.doneToday} of ${tot} done`);
   $('#actions').innerHTML=view==='all'&&c.done?'<button id="clr">Clear completed</button>':'';
   justId=null;
   if('setAppBadge' in navigator){(c.today?navigator.setAppBadge(c.today):navigator.clearAppBadge()).catch(()=>{})}
 }
-function setView(v){view=v;picking=false;document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));render();scrollTo({top:0})}
+function setView(v){view=v;picking=false;pEdit=null;document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));render();scrollTo({top:0})}
 document.querySelector('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setView(b.dataset.v)});
 
 /* ---------- actions ---------- */
-$('#list').addEventListener('submit',e=>{if(e.target.id!=='padd')return;e.preventDefault();const v=$('#pname').value.trim().replace(/\s+/g,' ').slice(0,60);if(!v)return;const p={id:uid('p'),name:v,group:pGroup,lastContact:null,lastTry:null,hist:[],created:Date.now()};$('#pname').value='';S.put('person',p);ensureDraw();render();$('#pname')?.focus()});
+$('#list').addEventListener('submit',e=>{if(e.target.id!=='padd')return;e.preventDefault();const first=clean($('#pfirst').value),last=clean($('#plast').value);if(!first)return $('#pfirst').focus();const p={id:uid('p'),first,last,name:joinName(first,last),group:pGroup,lastContact:null,lastTry:null,hist:[],created:Date.now()};$('#pfirst').value='';$('#plast').value='';S.put('person',p);ensureDraw();render();$('#pfirst')?.focus()});
+$('#list').addEventListener('submit',e=>{if(e.target.id!=='pedit')return;e.preventDefault();const p=people.get(pEdit);if(!p){pEdit=null;return render()}const first=clean($('#efirst').value),last=clean($('#elast').value);if(!first)return $('#efirst').focus();S.put('person',{...p,first,last,name:joinName(first,last),group:eGroup});pEdit=null;render();toast('Saved')});
 $('#list').addEventListener('submit',e=>{if(e.target.id!=='jform')return;e.preventDefault();const title=$('#jt').value.trim().replace(/\s+/g,' ').slice(0,80);if(!title)return $('#jt').focus();
   const n=Math.max(1,Math.min(365,parseInt($('#jn').value)||1)),u=UNITS[$('#ju').value]?$('#ju').value:'week',d=/^\d{4}-\d{2}-\d{2}$/.test($('#jd').value)?$('#jd').value:today();
   const j=jEdit&&jobs.get(jEdit)?{...jobs.get(jEdit),title,every:n,unit:u,next:d}:{id:'h'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),title,every:n,unit:u,next:d,last:null,created:Date.now()};
   jEdit=null;S.put('job',j);ensureJobs();render();toast(d<=today()?'Added — it’s in Today now':'Added — first one '+pISO(d).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))});
-document.addEventListener('click',e=>{if(e.target.id==='pgrp'){pGroup=pGroup==='family'?'friend':'family';e.target.dataset.g=pGroup;e.target.textContent=pGroup==='family'?'Family':'Friend'}});
+document.addEventListener('click',e=>{if(e.target.id==='egrp'){eGroup=eGroup==='family'?'friend':'family';e.target.dataset.g=eGroup;e.target.textContent=eGroup==='family'?'Family':'Friend';return}if(e.target.id==='pgrp'){pGroup=pGroup==='family'?'friend':'family';e.target.dataset.g=pGroup;e.target.textContent=pGroup==='family'?'Family':'Friend'}});
 $('#list').addEventListener('change',e=>{if(e.target.id==='bver'&&bib){bSave({...bib,ver:e.target.value});return}const id=e.target.dataset?.pick;if(!id)return;e.target.checked?sel.add(id):sel.delete(id);const b=$('[data-a=plan]');if(b){b.disabled=!sel.size;b.textContent=sel.size?`Add ${sel.size} to Today`:'Add to Today'}});
 $('#list').addEventListener('click',e=>{
   const a=e.target.closest('[data-a]')?.dataset.a,li=e.target.closest('.t'),id=li?.dataset.id,t=id&&tasks.get(id);
@@ -379,7 +388,9 @@ $('#list').addEventListener('click',e=>{
   if(a==='predraw'){const d=draws.get(today());if(!d)return;const skipped=[...(d.skipped||[]),d.pid],nid=pick(skipped.length>=people.size?[d.pid]:skipped,String(skipped.length));if(!nid)return;S.put('draw',{...d,pid:nid,skipped});return render()}
   if(a==='pundo'){const d=draws.get(today());if(d&&undoP&&undoP.id===d.pid)S.put('person',undoP);if(d)S.put('draw',{...d,outcome:null});undoP=null;return render()}
   const pr=e.target.closest('.pr');if(pr){const pid=pr.dataset.pid,p=people.get(pid);if(!p)return;
-    if(a==='pspoke'){logContact(pid,'c');render();toast('Logged — spoke with '+p.name.split(' ')[0]);return}
+    if(a==='pspoke'){logContact(pid,'c');render();toast('Logged — spoke with '+firstName(p));return}
+    if(a==='pedit'){pEdit=pid;eGroup=p.group==='family'?'family':'friend';render();$('#efirst')?.focus();return}
+    if(a==='pcancel'){pEdit=null;return render()}
     if(a==='pdel'){S.del('person',pid);render();toast('Removed '+p.name,false,'Undo',()=>{S.put('person',p);render()});return}
     return}
   if(a==='pickopen'){picking=true;return render()}
@@ -398,7 +409,7 @@ $('#list').addEventListener('click',e=>{
 function editTitle(s){const id=s.closest('.t').dataset.id;const inp=document.createElement('input');inp.className='ed';inp.value=tasks.get(id).title;inp.enterKeyHint='done';s.replaceWith(inp);inp.focus();inp.select();let done=false;const fin=ok=>{if(done)return;done=true;const v=inp.value.trim();if(ok&&v&&v!==tasks.get(id)?.title)upd(id,{title:v.slice(0,300)});else render()};inp.onkeydown=k=>{if(k.key==='Enter')fin(true);if(k.key==='Escape')fin(false)};inp.onblur=()=>fin(true)}
 function burst(el){if(!el||matchMedia('(prefers-reduced-motion:reduce)').matches)return;const r=el.getBoundingClientRect(),cs=['#2f5bff','#ff5a3c','#ffc83d','#2bb673'];for(let i=0;i<14;i++){const p=document.createElement('i');p.className='cf';const a=Math.random()*Math.PI*2,d=30+Math.random()*40;p.style.cssText=`left:${r.left+r.width/2-4}px;top:${r.top+r.height/2-4}px;background:${cs[i%4]};--x:${Math.cos(a)*d}px;--y:${Math.sin(a)*d}px;--r:${Math.random()*360}deg`;document.body.append(p);setTimeout(()=>p.remove(),750)}}
 $('#foot').addEventListener('click',e=>{if(e.target.id==='clr'){const d=[...tasks.values()].filter(x=>x.done);if(!d.length)return;lastGone=d;d.forEach(x=>S.del('task',x.id));render();toast(`Cleared ${d.length} completed`,true)}});
-document.addEventListener('keydown',e=>{if(e.key==='n'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)&&!$('#settings').open&&!e.metaKey&&!e.ctrlKey){e.preventDefault();$('#q').focus()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&pEdit&&document.activeElement?.closest?.('#pedit')){pEdit=null;render();return}if(e.key==='n'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)&&!$('#settings').open&&!e.metaKey&&!e.ctrlKey){e.preventDefault();$('#q').focus()}});
 
 let tt,tAct=null;
 function toast(m,undo,label,fn){$('#tmsg').textContent=m;const b=$('#undo');tAct=undo?()=>{if(lastGone)[].concat(lastGone).forEach(x=>put(x,true));lastGone=null;render()}:fn||null;b.hidden=!tAct;b.textContent=undo?'Undo':label||'';$('#toast').classList.add('on');clearTimeout(tt);tt=setTimeout(()=>{$('#toast').classList.remove('on');lastGone=null},5000)}
