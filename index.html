@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://tafnefwhtkuetpnabwes.supabase.co wss://tafnefwhtkuetpnabwes.supabase.co; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <title>Task planner</title>
-<meta name="description" content="A personal task planner: All tasks, Today, Follow Up and a daily catch-up pick for friends and family.">
+<meta name="description" content="A personal task planner: All tasks, Today, priorities and a daily catch-up pick for friends and family.">
 <meta name="theme-color" content="#2f5bff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -34,16 +34,14 @@
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
   <input id="q" placeholder="Add to All tasks…" aria-label="New task" enterkeyhint="done">
   <button id="mic" type="button" hidden aria-pressed="false" aria-label="Dictate a task" title="Dictate a task"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></button>
-  <button id="cat" type="button" data-c="work" aria-label="New tasks are Work tasks. Tap to switch to Personal" title="Switch between Work and Personal"><span>Work</span></button>
   <button id="go" type="submit" aria-label="Add task"><span>Add</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </form>
 </div>
-<div id="hint">New tasks go to <b>All tasks</b> as <b>Work</b> or <b>Personal</b> (tap the colour button, or type <b>#work</b> / <b>#personal</b>) · <b>!</b> for important · press <b>N</b> to add</div>
+<div id="hint">Type a task and tap <b>Add</b> — you’ll pick <b>Work</b> or <b>Personal</b>, then priority <b>1</b> (high) to <b>3</b> (low) · unfinished tasks come back as <b>E</b> · press <b>N</b> to add</div>
 
 <nav role="tablist" aria-label="Task lists">
   <button role="tab" data-v="all" aria-selected="false">All<span class="lg"> tasks</span><small id="c-all"></small></button>
   <button role="tab" data-v="today" aria-selected="true">Today<small id="c-today"></small></button>
-  <button role="tab" data-v="follow" aria-selected="false">Follow Up<small id="c-follow"></small></button>
   <button role="tab" data-v="people" aria-selected="false">People<small id="c-people"></small></button>
   <button role="tab" data-v="house" aria-selected="false">House<span class="lg"> jobs</span><small id="c-house"></small></button>
 </nav>
@@ -55,6 +53,8 @@
 <div id="toast" role="status"><span id="tmsg"></span><button id="undo">Undo</button></div>
 
 <dialog id="settings" aria-labelledby="sett"><div class="sh" id="shb"></div></dialog>
+<dialog id="wiz" aria-label="New task"><div class="sh" id="wizb"></div></dialog>
+<dialog id="chat" aria-label="Plan with Claude"><div class="sh" id="chatb"></div></dialog>
 <input type="file" id="importf" accept="application/json,.json" hidden>
 
 <script src="config.js"></script>

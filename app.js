@@ -168,21 +168,82 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e})
 
 /* ---------- lists ---------- */
 const isToday=t=>!t.done&&t.due===today();
-const isFollow=t=>!t.done&&t.due&&t.due<today();
-const isAll=t=>!t.done&&!isToday(t)&&!isFollow(t);
-const sort=a=>a.sort((x,y)=>(y.pri-x.pri)||(x.created-y.created));
+const isAll=t=>!t.done&&!isToday(t);
+/* priority: 0 = E (carried over, most urgent), 1 = high, 2 = medium, 3 = low. Older tasks used pri 0/1 (star). */
+const prio=t=>[0,1,2,3].includes(t.p)?t.p:(t.pri?1:2);
+const PN=['E','1','2','3'],PL=['E · carried over','1 · High','2 · Medium','3 · Low'];
+const sort=a=>a.sort((x,y)=>(prio(x)-prio(y))||(x.created-y.created));
+/* anything planned for an earlier day and not ticked off goes back to All tasks as priority E */
+function carryOver(){if(!dataReady())return;const t0=today();for(const t of[...tasks.values()])if(!t.done&&t.due&&t.due<t0)S.put('task',{...t,due:null,p:0,carried:t.due})}
 
 function head(){const d=new Date(),h=d.getHours();$('#num').textContent=d.getDate();$('#mo').textContent=d.toLocaleDateString('en-AU',{month:'short'}).toUpperCase();$('#greet').textContent=h<12?'Good morning':h<17?'Good afternoon':'Good evening';$('#day').textContent=d.toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long'})}
 
 /* ---------- adding ---------- */
 const catOf=t=>t.cat==='personal'?'personal':'work',CATN={work:'Work',personal:'Personal'};
 let addCat=lsGet('planner.cat')==='personal'?'personal':'work';
-function setAddCat(c){addCat=c;const b=$('#cat');b.dataset.c=c;b.querySelector('span').textContent=CATN[c];b.setAttribute('aria-label',`New tasks are ${CATN[c]} tasks. Tap to switch`);lsSet('planner.cat',c)}
-function make(raw,catIn){let s=raw.trim().replace(/\s+/g,' ');if(!s)return null;let pri=0,cat=catIn||addCat;s=s.replace(/(^|\s)#(work|w|job|personal|p|home|me)\b/gi,(m,sp,k)=>{cat=/^(work|w|job)$/i.test(k)?'work':'personal';return sp}).trim();if(/!+$/.test(s)){pri=1;s=s.replace(/\s*!+$/,'')}if(!s)return null;s=s[0].toUpperCase()+s.slice(1);return{id:uid('t'),title:s.slice(0,300),due:null,pri,cat,done:false,doneAt:null,created:Date.now()}}
-function addMany(list){const ts=list.map(x=>make(x)).filter(Boolean);if(!ts.length)return;ts.forEach(t=>{newIds.add(t.id);S.put('task',t)});render();if(view!=='all')toast(ts.length===1?'Added to All tasks':`Added ${ts.length} tasks to All tasks`,false,'View',()=>setView('all'));setTimeout(()=>newIds.clear(),600)}
-$('#cat').addEventListener('click',()=>setAddCat(addCat==='work'?'personal':'work'));
-setAddCat(addCat);
-$('#add').addEventListener('submit',e=>{e.preventDefault();stopDictation();addMany([$('#q').value]);$('#q').value=''});
+function make(raw,catIn,pIn){let s=raw.trim().replace(/\s+/g,' ');if(!s)return null;let p=2,cat=catIn||addCat;s=s.replace(/(^|\s)#(work|w|job|personal|p|home|me)\b/gi,(m,sp,k)=>{cat=/^(work|w|job)$/i.test(k)?'work':'personal';return sp}).trim();if(/!+$/.test(s)){p=1;s=s.replace(/\s*!+$/,'')}if(!s)return null;if([1,2,3].includes(pIn))p=pIn;s=s[0].toUpperCase()+s.slice(1);return{id:uid('t'),title:s.slice(0,300),due:null,p,cat,done:false,doneAt:null,created:Date.now()}}
+function addMany(list){const ts=list.map(x=>typeof x==='string'?make(x):make(x.title,x.cat,x.p)).filter(Boolean);if(!ts.length)return;ts.forEach(t=>{newIds.add(t.id);S.put('task',t)});render();if(view!=='all')toast(ts.length===1?'Added to All tasks':`Added ${ts.length} tasks to All tasks`,false,'View',()=>setView('all'));setTimeout(()=>newIds.clear(),600)}
+function setAddCat(c){addCat=c;lsSet('planner.cat',c)}
+$('#add').addEventListener('submit',e=>{e.preventDefault();stopDictation();openWizard($('#q').value);$('#q').value=''});
+
+/* ---------- new task wizard: 1 what, 2 work or personal, 3 priority ---------- */
+let wz=null;
+function openWizard(raw){const s=(raw||'').trim(),m=s&&make(s);wz={step:m?2:1,title:m?m.title:'',cat:m?m.cat:addCat,p:m&&m.p===1?1:null};renderWizard();const d=$('#wiz');if(!d.open)d.showModal();if(wz.step===1)$('#wt')?.focus()}
+function renderWizard(){if(!wz)return;const st=wz.step,dots=[1,2,3].map(i=>`<i class="${i<=st?'on':''}"></i>`).join('');
+  let b;
+  if(st===1)b=`<form id="wf1" class="wz1" autocomplete="off"><label for="wt">What needs doing?</label><input id="wt" value="${esc(wz.title)}" placeholder="e.g. Book the car service" enterkeyhint="next" maxlength="300"><div class="vb"><span></span><button class="btn p" type="submit">Next</button></div></form>`;
+  else if(st===2)b=`<p class="wtt">${esc(wz.title)}</p><h3 class="wq">Is this work or personal?</h3><div class="wc"><button class="wb work${wz.cat==='work'?' sel':''}" data-w="cat" data-v="work"><i></i>Work</button><button class="wb personal${wz.cat==='personal'?' sel':''}" data-w="cat" data-v="personal"><i></i>Personal</button></div><div class="vb"><button class="btn" data-w="back">Back</button><span></span></div>`;
+  else b=`<p class="wtt">${esc(wz.title)} <span class="tag ${wz.cat}">${CATN[wz.cat]}</span></p><h3 class="wq">How important is it?</h3><div class="wp">${[1,2,3].map(n=>`<button class="wb pr${n}${wz.p===n?' sel':''}" data-w="p" data-v="${n}"><b>${n}</b><span>${['','High — top priority','Medium','Low — when there’s time'][n]}</span></button>`).join('')}</div><div class="vb"><button class="btn" data-w="back">Back</button><span></span></div>`;
+  $('#wizb').innerHTML=`<h2><span>New task</span><button data-w="close" aria-label="Close">${X}</button></h2><div class="wdots" aria-label="Step ${st} of 3">${dots}</div>${b}`}
+function wizardDone(){const t=make(wz.title,wz.cat,wz.p);wz=null;$('#wiz').close();if(!t)return;setAddCat(t.cat);newIds.add(t.id);S.put('task',t);render();toast(`Added to All tasks · priority ${t.p}`,false,view==='all'?'':'View',view==='all'?null:()=>setView('all'));setTimeout(()=>newIds.clear(),600)}
+$('#wiz').addEventListener('submit',e=>{e.preventDefault();if(e.target.id!=='wf1')return;const v=$('#wt').value.trim();if(!v)return $('#wt').focus();const m=make(v,wz.cat);wz.title=m.title;wz.cat=m.cat;if(m.p===1)wz.p=1;wz.step=2;renderWizard()});
+$('#wiz').addEventListener('click',e=>{const b=e.target.closest('[data-w]');if(e.target===$('#wiz')){wz=null;return $('#wiz').close()}if(!b||!wz)return;const w=b.dataset.w;
+  if(w==='close'){wz=null;return $('#wiz').close()}
+  if(w==='back'){wz.step--;renderWizard();if(wz.step===1)$('#wt')?.focus();return}
+  if(w==='cat'){wz.cat=b.dataset.v;wz.step=3;return renderWizard()}
+  if(w==='p'){wz.p=+b.dataset.v;return wizardDone()}});
+$('#wiz').addEventListener('close',()=>{wz=null});
+
+/* ---------- Plan with Claude: a conversation that turns into tasks ----------
+   Runs through the Supabase Edge Function "plan-tasks" (supabase/functions/plan-tasks), which holds the
+   Anthropic API key as a server secret. Only signed-in users can call it. Nothing is added until you tick and confirm. */
+let chat={msgs:[],busy:false,err:''};
+const SPARK='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>';
+function openChat(){if(!chat.msgs.length)chat.msgs=[{role:'assistant',text:'Hi! Tell me what’s on your plate — work, home, anything. I’ll turn it into tasks with Work or Personal and a priority from 1 (high) to 3 (low). You can tick the ones you want and add them to All tasks.',tasks:[]}];renderChat();const d=$('#chat');if(!d.open)d.showModal();$('#cq')?.focus()}
+function sugg(x,mi,ti){const p=[1,2,3].includes(x.p)?x.p:2,c=x.cat==='personal'?'personal':'work';return`<label class="sg${x.added?' added':''}"><input type="checkbox" data-sg="${mi}:${ti}"${x.on&&!x.added?' checked':''}${x.added?' disabled':''}><span class="pbs p${p}">${p}</span><span class="sgt">${esc(x.title)}</span><button type="button" class="tag ${c}" data-c="cat" data-i="${mi}:${ti}">${CATN[c]}</button></label>`}
+function renderChat(){
+  const box=$('#chatb');if(!box)return;
+  const msgs=chat.msgs.map((m,mi)=>{const ts=(m.tasks||[]);const sel=ts.filter(x=>x.on&&!x.added).length;
+    return`<div class="cm ${m.role==='user'?'me':'ai'}"><div class="bub">${esc(m.text).replace(/\n/g,'<br>')}</div>${ts.length?`<div class="sgs">${ts.map((x,ti)=>sugg(x,mi,ti)).join('')}${ts.every(x=>x.added)?'<p class="meta ok">Added to All tasks ✓</p>':`<button class="btn p" data-c="add" data-m="${mi}"${sel?'':' disabled'}>Add ${sel||''} to All tasks</button>`}</div>`:''}</div>`}).join('');
+  const busy=chat.busy?`<div class="cm ai"><div class="bub typing"><i></i><i></i><i></i></div></div>`:'';
+  const err=chat.err?`<div class="cerr">${chat.err}</div>`:'';
+  box.innerHTML=`<h2><span class="ch">${SPARK} Plan with Claude</span><button data-c="close" aria-label="Close">${X}</button></h2><div class="cl" id="cl">${msgs}${busy}${err}</div><form id="cf" class="cform" autocomplete="off"><textarea id="cq" data-keep rows="1" placeholder="Tell me what you need to do…" aria-label="Message"></textarea><button class="btn p" type="submit"${chat.busy?' disabled':''} aria-label="Send">Send</button></form>${chat.msgs.length>1?'<button class="lnk" data-c="new">Start a new conversation</button>':''}`;
+  const cl=$('#cl');cl.scrollTop=cl.scrollHeight}
+/* free fallback when Claude isn't set up: split what you wrote into separate tasks */
+function splitLocal(text){return text.split(/\n|;|•|(?:,\s*|\s+)(?:and then|then|also)\s+|\.\s+(?=[A-Z])|,\s+(?=[a-z]+\s)/).map(x=>x.replace(/^[\s\-*\d.)]+/,'').replace(/^(this week|this weekend|today|tomorrow|next week),?\s+/i,'').replace(/^(i need to|i have to|i should|need to|have to|must|remember to|to)\s+/i,'').trim()).filter(x=>x.length>2).slice(0,20).map(x=>({title:x[0].toUpperCase()+x.slice(1),cat:addCat,p:2,on:true}))}
+async function sendChat(text){
+  chat.err='';chat.msgs.push({role:'user',text});chat.busy=true;renderChat();
+  const open=[...tasks.values()].filter(t=>!t.done).slice(0,150).map(t=>({title:t.title,cat:catOf(t),priority:prio(t),when:isToday(t)?'today':t.due===tomorrow()?'tomorrow':'later'}));
+  const hist=chat.msgs.slice(1).map(m=>({role:m.role,content:m.role==='assistant'&&m.tasks?.length?m.text+'\n\nSuggested tasks: '+m.tasks.map(x=>`${x.title} (${x.cat}, priority ${x.p})`).join('; '):m.text})).slice(-20);
+  let res=null,why='';
+  if(!sb)why='setup';else if(!user)why='signin';
+  else{try{const {data,error}=await sb.functions.invoke('plan-tasks',{body:{messages:hist,tasks:open,today:today()}});
+      if(error){const st=error.context?.status;why=st===404?'setup':st===401?'signin':'fail';try{const j=await error.context?.json?.();if(j?.error==='not_configured')why='setup'}catch(e){}}
+      else res=data}catch(e){why='fail'}}
+  chat.busy=false;
+  if(res&&typeof res.reply==='string'){chat.msgs.push({role:'assistant',text:res.reply.slice(0,4000),tasks:(Array.isArray(res.tasks)?res.tasks:[]).slice(0,30).filter(x=>x&&typeof x.title==='string'&&x.title.trim()).map(x=>({title:x.title.trim().slice(0,300),cat:x.cat==='personal'?'personal':'work',p:[1,2,3].includes(x.priority)?x.priority:2,on:true}))})}
+  else{const ts=splitLocal(text);
+    const lead=why==='signin'?'Claude needs you to be signed in (tap Settings at the bottom of the page).':why==='setup'?'Claude isn’t connected yet — the README explains the one-time setup.':'I couldn’t reach Claude just now.';
+    chat.msgs.push({role:'assistant',text:lead+(ts.length?' In the meantime I’ve split what you wrote into tasks — change Work/Personal or untick any you don’t want.':''),tasks:ts})}
+  renderChat();$('#cq')?.focus()}
+$('#chat').addEventListener('submit',e=>{e.preventDefault();if(e.target.id!=='cf'||chat.busy)return;const q=$('#cq'),v=q.value.trim().slice(0,2000);if(!v)return q.focus();q.value='';sendChat(v)});
+$('#chat').addEventListener('keydown',e=>{if(e.target.id==='cq'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#cf').requestSubmit()}});
+$('#chat').addEventListener('change',e=>{const k=e.target.dataset?.sg;if(!k)return;const[mi,ti]=k.split(':').map(Number);const x=chat.msgs[mi]?.tasks?.[ti];if(x){x.on=e.target.checked;renderChat()}});
+$('#chat').addEventListener('click',e=>{if(e.target===$('#chat'))return $('#chat').close();const b=e.target.closest('[data-c]');if(!b)return;const c=b.dataset.c;
+  if(c==='close')return $('#chat').close();
+  if(c==='new'){chat={msgs:[],busy:false,err:''};return openChat()}
+  if(c==='cat'){e.preventDefault();const[mi,ti]=b.dataset.i.split(':').map(Number);const x=chat.msgs[mi]?.tasks?.[ti];if(x&&!x.added){x.cat=x.cat==='work'?'personal':'work';renderChat()}return}
+  if(c==='add'){const m=chat.msgs[+b.dataset.m];if(!m)return;const ts=m.tasks.filter(x=>x.on&&!x.added);if(!ts.length)return;ts.forEach(x=>x.added=true);addMany(ts.map(x=>({title:x.title,cat:x.cat,p:x.p})));renderChat();toast(`Added ${ts.length} to All tasks`)}});
 
 /* ---------- dictation (where the browser supports it) ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let rec=null;
@@ -216,32 +277,31 @@ const I={
  star:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>'};
 const ck=t=>`<button class="ck" aria-label="${t.done?'Mark not done':'Complete'}: ${esc(t.title)}"></button>`;
 const ti=t=>`<span class="ti" title="Tap to rename">${esc(t.title)}</span>`;
-const cls=t=>`t c-${catOf(t)}${t.pri?' hi':''}${t.done?' dn':''}${t.id===justId?' just':''}${newIds.has(t.id)?' new':''}`;
+const cls=t=>`t c-${catOf(t)}${prio(t)<2?' hi':''}${t.done?' dn':''}${t.id===justId?' just':''}${newIds.has(t.id)?' new':''}`;
 const tag=t=>`<button class="tag ${catOf(t)}" data-a="cat" aria-label="${CATN[catOf(t)]} task. Tap to switch" title="Switch Work / Personal">${CATN[catOf(t)]}</button>`;
-const star=t=>`<button class="ib star" data-a="star" aria-pressed="${!!t.pri}" aria-label="Important" title="Important">${I.star}</button>`;
+const pb=t=>{const n=prio(t);return`<button class="pb p${n}" data-a="prio" aria-label="Priority ${PL[n]}. Tap to change" title="Priority ${PL[n]} (tap to change)">${PN[n]}</button>`};
+const late=t=>t.carried&&prio(t)===0?`<span class="meta late">Not finished ${esc(dayName(t.carried))}</span>`:'';
 const delB=`<button class="ib del" data-a="del" aria-label="Delete" title="Delete">${I.del}</button>`;
 const repB=t=>t.job?`<span class="rep" title="House job"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/></svg>${esc(jobs.get(t.job)?every(jobs.get(t.job)):'House job')}</span>`:'';
 const tomorrow=()=>shift(1);
-const rowAll=t=>{const tm=t.due===tomorrow();return`<li class="${cls(t)} na" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}${t.due&&!tm?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts"><button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button><button class="ib tmw" data-a="tomorrow" aria-pressed="${tm}" aria-label="${tm?'Planned for tomorrow. Tap to undo':'Do this tomorrow'}" title="${tm?'Planned for tomorrow (tap to undo)':'Do tomorrow'}">${I.tmw}</button>${delB}</div></li>`};
-const rowToday=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}</div></div><div class="acts">${t.done?'':star(t)+`<button class="ib" data-a="all" aria-label="Move back to All tasks" title="Move back to All tasks">${I.back}</button>`}${delB}</div></li>`;
+const rowAll=t=>{const tm=t.due===tomorrow();return`<li class="${cls(t)} na" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${pb(t)}${tag(t)}${repB(t)}${late(t)}${t.due&&!tm?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts"><button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button><button class="ib tmw" data-a="tomorrow" aria-pressed="${tm}" aria-label="${tm?'Planned for tomorrow. Tap to undo':'Do this tomorrow'}" title="${tm?'Planned for tomorrow (tap to undo)':'Do tomorrow'}">${I.tmw}</button>${delB}</div></li>`};
+const rowToday=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${pb(t)}${tag(t)}${repB(t)}</div></div><div class="acts">${t.done?'':`<button class="ib" data-a="all" aria-label="Move back to All tasks" title="Move back to All tasks">${I.back}</button>`}${delB}</div></li>`;
 const rowDoneAll=t=>{const dd=iso(new Date(t.doneAt||Date.now()));return`<li class="${cls(t)} na" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<span class="meta">${t.closed?'Closed':'Done'} ${esc(dd===today()?'today':dayName(dd))}</span></div><div class="acts">${delB}</div></li>`};
 const rowDone=t=>{const dd=iso(new Date(t.doneAt||Date.now()));return`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<span class="meta">${t.closed?'Closed':'Done'} ${esc(dd===today()?'today':dayName(dd))}</span></div><div class="acts">${delB}</div></li>`};
-const rowFollow=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}<span class="meta late">Not finished ${esc(dayName(t.due))}</span></div><div class="acts"><button class="chip today" data-a="today">Do today</button><button class="chip" data-a="all">Back to All tasks</button><button class="chip" data-a="close">Close it off</button>${delB}</div></div></li>`;
 const group=(h,a,r,extra='')=>a.length?`<h3><span>${esc(h)}</span><span>${a.length}</span></h3><ul class="${extra}">${a.map(r).join('')}</ul>`:'';
 const ART={
  today:'<svg width="96" height="80" viewBox="0 0 96 80"><circle cx="48" cy="42" r="22" fill="var(--sun)"/><g stroke="var(--coral)" stroke-width="5" stroke-linecap="round"><path d="M48 6v6M48 72v4M12 42h6M78 42h6M22 16l4 4M70 64l4 4M74 16l-4 4M26 64l-4 4"/></g><path d="M38 42l7 7 13-14" fill="none" stroke="#151a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
  all:'<svg width="96" height="80" viewBox="0 0 96 80"><rect x="22" y="8" width="52" height="64" rx="10" fill="var(--blue)"/><rect x="32" y="22" width="32" height="6" rx="3" fill="#fff"/><rect x="32" y="36" width="24" height="6" rx="3" fill="#fff9"/><rect x="32" y="50" width="28" height="6" rx="3" fill="#fff9"/><circle cx="76" cy="14" r="9" fill="var(--sun)"/></svg>',
  people:'<svg width="96" height="80" viewBox="0 0 96 80"><circle cx="36" cy="30" r="14" fill="var(--coral)"/><path d="M12 70a24 22 0 0148 0z" fill="var(--coral)"/><circle cx="62" cy="34" r="12" fill="var(--pers)"/><path d="M42 70a20 19 0 0140 0z" fill="var(--pers)"/><circle cx="80" cy="14" r="8" fill="var(--sun)"/></svg>',
- house:'<svg width="96" height="80" viewBox="0 0 96 80"><path d="M16 40L48 14l32 26v32H16z" fill="#8a5cf6"/><rect x="40" y="50" width="16" height="22" rx="3" fill="#fff"/><circle cx="78" cy="18" r="9" fill="var(--sun)"/><path d="M10 72h76" stroke="var(--coral)" stroke-width="5" stroke-linecap="round"/></svg>',
- follow:'<svg width="96" height="80" viewBox="0 0 96 80"><path d="M14 20h50a8 8 0 018 8v22a8 8 0 01-8 8H36l-14 12V58h-8a8 8 0 01-8-8V28a8 8 0 018-8z" fill="var(--sun)"/><path d="M27 39l7 7 13-14" fill="none" stroke="#151a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="80" cy="18" r="10" fill="var(--coral)"/></svg>'};
+ house:'<svg width="96" height="80" viewBox="0 0 96 80"><path d="M16 40L48 14l32 26v32H16z" fill="#8a5cf6"/><rect x="40" y="50" width="16" height="22" rx="3" fill="#fff"/><circle cx="78" cy="18" r="9" fill="var(--sun)"/><path d="M10 72h76" stroke="var(--coral)" stroke-width="5" stroke-linecap="round"/></svg>'};
 const emptyBox=(k,b,p)=>`<div class="empty">${ART[k]}<b>${b}</b>${p}</div>`;
 function picker(first){
   const pool=sort([...tasks.values()].filter(isAll));
   if(!pool.length)return first?emptyBox('today','What would you like to work on today?','Add a task above — it lands in All tasks — then pick it for today.'):`<div class="pick"><p>Everything in All tasks is already planned. Add a new task above to pick more.</p><div class="vb"><span></span><button class="btn" data-a="pickclose">Done</button></div></div>`;
   for(const id of[...sel])if(!pool.some(t=>t.id===id))sel.delete(id);
-  return`<div class="pick">${first?ART.today.replace('width="96" height="80"','width="72" height="60"'):''}<h4>${first?'What would you like to work on today?':'Pick more for today'}</h4><p>Choose from All tasks.</p>${pool.map(t=>`<label><input type="checkbox" data-pick="${esc(t.id)}"${sel.has(t.id)?' checked':''}><span><i class="pdot" style="background:var(${catOf(t)==='work'?'--work':'--pers'})" title="${CATN[catOf(t)]}"></i>${t.pri?'<b style="color:var(--coral)">! </b>':''}${esc(t.title)}</span></label>`).join('')}<div class="vb"><span>${first?'':'<button class="btn" data-a="pickclose">Cancel</button>'}</span><button class="btn p" data-a="plan"${sel.size?'':' disabled'}>${sel.size?`Add ${sel.size} to Today`:'Add to Today'}</button></div></div>`;
+  return`<div class="pick">${first?ART.today.replace('width="96" height="80"','width="72" height="60"'):''}<h4>${first?'What would you like to work on today?':'Pick more for today'}</h4><p>Choose from All tasks.</p>${pool.map(t=>`<label><input type="checkbox" data-pick="${esc(t.id)}"${sel.has(t.id)?' checked':''}><span><i class="pdot" style="background:var(${catOf(t)==='work'?'--work':'--pers'})" title="${CATN[catOf(t)]}"></i><b class="pbs p${prio(t)}">${PN[prio(t)]}</b>${esc(t.title)}</span></label>`).join('')}<div class="vb"><span>${first?'':'<button class="btn" data-a="pickclose">Cancel</button>'}</span><button class="btn p" data-a="plan"${sel.size?'':' disabled'}>${sel.size?`Add ${sel.size} to Today`:'Add to Today'}</button></div></div>`;
 }
-function counts(){const v=[...tasks.values()],t=today();return{all:v.filter(isAll).length,today:v.filter(isToday).length,follow:v.filter(isFollow).length,done:v.filter(x=>x.done).length,doneToday:v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t).length}}
+function counts(){const v=[...tasks.values()],t=today();return{all:v.filter(isAll).length,today:v.filter(isToday).length,done:v.filter(x=>x.done).length,doneToday:v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t).length}}
 const cheer=(d,t)=>!t?'Nothing planned for today':d===t?`All ${t} done — nice work!`:d===0?`${t} planned for today`:d/t<.5?`${d} of ${t} done · warming up`:`${d} of ${t} done · nearly there`;
 
 /* ---------- Bible reading: The Navigators 5x5x5 New Testament plan — 5 minutes a day, 5 days a week, 5 ways to dig deeper ---------- */
@@ -273,7 +333,7 @@ const every=j=>{const n=Math.max(1,parseInt(j.every)||1),u=UNITS[j.unit]?j.unit:
 function addI(d,n,u){const x=pISO(d);if(u==='month'){const day=x.getDate();x.setDate(1);x.setMonth(x.getMonth()+n);x.setDate(Math.min(day,new Date(x.getFullYear(),x.getMonth()+1,0).getDate()))}else x.setDate(x.getDate()+n*(u==='week'?7:1));return iso(x)}
 const jobTask=j=>[...tasks.values()].find(t=>t.job===j.id&&!t.done);
 function ensureJobs(){if(!dataReady())return;const t0=today();let made=0;for(const j of jobs.values()){if(!j.next||j.next>t0||jobTask(j))continue;const id='j'+j.id+'_'+j.next.replace(/-/g,'');if(tasks.has(id))continue;
-  const t={id,title:j.title,due:t0,pri:0,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};S.put('task',t);made++}if(made)render()}
+  const t={id,title:j.title,due:t0,p:2,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};S.put('task',t);made++}if(made)render()}
 function jobDone(t){const j=jobs.get(t.job);if(!j)return;let n;if(t.done)n={...j,prevNext:j.next,prevLast:j.last||null,last:today(),next:addI(today(),+j.every||1,j.unit)};else n={...j,next:j.prevNext||j.next,last:j.prevLast||null};S.put('job',n)}
 function jobSkip(t){const j=jobs.get(t.job);if(!j)return;const n={...j,next:addI(today(),+j.every||1,j.unit)};S.put('job',n)}
 const jIcon='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg>';
@@ -326,29 +386,25 @@ function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist
   const d=draws.get(today());if(d&&d.pid===pid&&!d.outcome)S.put('draw',{...d,outcome:o==='c'?'contacted':'tried'})}
 
 function render(){
+  carryOver();
   const v=[...tasks.values()],c=counts(),t=today();let h='';
   if(view==='today'){
     const td=sort(v.filter(isToday)),dn=v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t);
     if(configured()&&!user&&!lsGet('planner.nosync'))h+=`<div class="note"><span>Sign in to sync your tasks between your phone and computer</span><button data-a="signin">Sign in</button></div>`;
     h+=bibleCard()+catchCard();
-    if(c.follow)h+=`<div class="note"><span>${c.follow} unfinished from before ${c.follow===1?'needs':'need'} a decision</span><button data-a="gofollow">Review</button></div>`;
     if(!td.length&&!dn.length)h+=picker(true);
     else{h+=group('Today',td,rowToday)+group('Done today',dn,rowDone);h+=picking?picker(false):`<button class="more" data-a="pickopen">+ Pick more from All tasks</button>`}
   }else if(view==='all'){
     const tm=sort(v.filter(x=>isAll(x)&&x.due===tomorrow())),a=sort(v.filter(x=>isAll(x)&&x.due!==tomorrow())),d=v.filter(x=>x.done).sort((x,y)=>(y.doneAt||0)-(x.doneAt||0)).slice(0,40);
-    h=tm.length||a.length?group('Tomorrow',tm,rowAll)+group('To do',a,rowAll):emptyBox('all','A fresh start','Add a task above to get going.');
-    if(tm.length)h=`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Tasks planned for tomorrow move into Today on their own.</p>`+h;
+    h=`<button class="aib" data-a="chat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span><b>Plan with Claude</b><small>Talk through what’s on your plate and turn it into tasks</small></span></button>`+(tm.length||a.length?group('Tomorrow',tm,rowAll)+group('To do',a,rowAll):emptyBox('all','A fresh start','Add a task above to get going.'));
+    if(tm.length)h+=`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Tasks planned for tomorrow move into Today on their own. Anything not finished on the day comes back here as priority E.</p>`;
     h+=group('Completed',d,rowDoneAll);
   }else if(view==='people'){h=peopleView();
-  }else if(view==='house'){h=houseView();
-  }else{
-    const f=sort(v.filter(isFollow)).sort((x,y)=>x.due<y.due?-1:x.due>y.due?1:0);
-    h=f.length?`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">These were planned but not ticked off. Decide where each one goes.</p>`+group('To decide',f,rowFollow,'fu'):emptyBox('follow','Nothing to follow up','Anything planned for Today that isn’t ticked off by midnight shows up here.');
-  }
+  }else{h=houseView()}
   const kept=[...document.querySelectorAll('#list [data-keep]')].map(x=>[x.id,x.value]),focused=document.activeElement?.closest?.('#list')?document.activeElement.id:null;
   $('#list').innerHTML=h;
   for(const[id,v]of kept){const x=document.getElementById(id);if(x&&x.value!==v)x.value=v}if(focused)document.getElementById(focused)?.focus({preventScroll:true});
-  for(const k of['all','today','follow'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';
+  for(const k of['all','today'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';
   const tot=c.today+c.doneToday;$('#prog').textContent=cheer(c.doneToday,tot);$('#rg').style.strokeDashoffset=169.6*(1-(tot?c.doneToday/tot:0));$('#rt').textContent=tot?Math.round(100*c.doneToday/tot)+'%':'–';$('#ringw').setAttribute('aria-label',`Today: ${c.doneToday} of ${tot} done`);
   $('#actions').innerHTML=view==='all'&&c.done?'<button id="clr">Clear completed</button>':'';
   justId=null;
@@ -369,7 +425,7 @@ $('#list').addEventListener('change',e=>{if(e.target.id==='bver'&&bib){bSave({..
 $('#list').addEventListener('click',e=>{
   const a=e.target.closest('[data-a]')?.dataset.a,li=e.target.closest('.t'),id=li?.dataset.id,t=id&&tasks.get(id);
   if(a==='signin')return openSettings();
-  if(a==='gofollow')return setView('follow');
+  if(a==='chat')return openChat();
   if(a==='gopeople')return setView('people');
   if(a==='bstart'){bOpen=false;return bSave({plan:'nav555',start:today(),done:0,log:[],ver:bib?.ver||'NIV'})}
   if(a==='bread'&&bib){const i=+bib.done||0;if(i>=PLAN_DAYS)return;burst(e.target.closest('button'));bSave({...bib,done:i+1,log:[...(bib.log||[]),{d:today(),i}].slice(-30)});toast('Reading logged — well done');return}
@@ -379,7 +435,7 @@ $('#list').addEventListener('click',e=>{
   if(a==='jpre'){const p=PRESETS[+e.target.closest('[data-i]').dataset.i];if(p){$('#jt').value=p[0];$('#jn').value=p[1];$('#ju').value=p[2];$('#jt').focus()}return}
   if(a==='jcancel'){jEdit=null;return render()}
   const hj=e.target.closest('.hj');if(hj){const j=jobs.get(hj.dataset.jid);if(!j)return;
-    if(a==='jnow'){const t={id:'j'+j.id+'_now'+Date.now().toString(36),title:j.title,due:today(),pri:0,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};put(t);toast('Added to Today');return}
+    if(a==='jnow'){const t={id:'j'+j.id+'_now'+Date.now().toString(36),title:j.title,due:today(),p:2,cat:'personal',job:j.id,done:false,doneAt:null,created:Date.now()};put(t);toast('Added to Today');return}
     if(a==='jedit'){jEdit=j.id;render();$('#jt')?.focus();return}
     if(a==='jdel'){S.del('job',j.id);render();toast('Removed '+j.title,false,'Undo',()=>{S.put('job',j);render()});return}
     return}
@@ -403,12 +459,11 @@ $('#list').addEventListener('click',e=>{
   if(!t)return;
   if(e.target.closest('.ck')){if(!t.done)burst(e.target.closest('.ck'));justId=id;upd(id,{done:!t.done,doneAt:t.done?null:Date.now(),closed:false});return}
   if(a==='del')return del(id);
-  if(a==='star')return upd(id,{pri:t.pri?0:1});
+  if(a==='prio'){const n=prio(t),nx=n>=3?1:n+1;upd(id,{p:nx,pri:0});return toast('Priority '+PL[nx])}
   if(a==='cat'){upd(id,{cat:catOf(t)==='work'?'personal':'work'});return}
   if(a==='today'){upd(id,{due:today()});return toast('Moved to Today')}
   if(a==='tomorrow'){const on=t.due===tomorrow();upd(id,{due:on?null:tomorrow()});return toast(on?'No longer planned for tomorrow':'Planned for tomorrow — it’ll be in Today')}
   if(a==='all'){upd(id,{due:null});return toast('Moved back to All tasks')}
-  if(a==='close'){upd(id,{done:true,closed:true,doneAt:Date.now()});return toast('Closed off')}
   if(e.target.closest('.ti'))editTitle(e.target.closest('.ti'));
 });
 function editTitle(s){const id=s.closest('.t').dataset.id;const inp=document.createElement('input');inp.className='ed';inp.value=tasks.get(id).title;inp.enterKeyHint='done';s.replaceWith(inp);inp.focus();inp.select();let done=false;const fin=ok=>{if(done)return;done=true;const v=inp.value.trim();if(ok&&v&&v!==tasks.get(id)?.title)upd(id,{title:v.slice(0,300)});else render()};inp.onkeydown=k=>{if(k.key==='Enter')fin(true);if(k.key==='Escape')fin(false)};inp.onblur=()=>fin(true)}
