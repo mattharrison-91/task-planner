@@ -360,7 +360,11 @@ const budget=()=>{const b=budgets.get('plan');return b&&Number.isInteger(b.cents
 const money=c=>{const n=Math.abs(c)/100;return(c<0?'−':'')+'$'+n.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2})};
 const toCents=v=>{const n=Number(String(v).replace(/[$,\s]/g,''));return Number.isFinite(n)?Math.round(n*100):NaN};
 let mSet=false,mAsOf=new Date();
-function budgetNow(now=new Date()){const b=budget(),st=pISO(b.start),ph=b.cents/FREQ[b.per][1];
+/* midnight at the start of a date in Sydney (AEST +10 / AEDT +11), whatever time zone the device is set to */
+const SYD='Australia/Sydney';
+function tzOffset(ms){const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:SYD,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)-ms}
+function sydMidnight(s){const[y,m,d]=s.split('-').map(Number),g=Date.UTC(y,m-1,d);let t=g-tzOffset(g);t=g-tzOffset(t);return new Date(t)}
+function budgetNow(now=new Date()){const b=budget(),st=sydMidnight(b.start),ph=b.cents/FREQ[b.per][1];
   const hours=Math.max(0,(now-st)/36e5),allow=Math.round(hours*ph);
   const spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
   const from=iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()-6)),week=[...spends.values()].filter(x=>x.date>=from&&x.date>=b.start).reduce((a,x)=>a+x.cents,0);
