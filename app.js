@@ -210,6 +210,7 @@ const I={
  del:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
  sun:'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
  back:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
+ tmw:'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18M6 18a6 6 0 0112 0"/><path d="M12 10V3M9 6l3-3 3 3"/><path d="M4.2 11.2l1.4 1M19.8 11.2l-1.4 1"/></svg>',
  edit:'<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
  check:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
  star:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>'};
@@ -220,10 +221,12 @@ const tag=t=>`<button class="tag ${catOf(t)}" data-a="cat" aria-label="${CATN[ca
 const star=t=>`<button class="ib star" data-a="star" aria-pressed="${!!t.pri}" aria-label="Important" title="Important">${I.star}</button>`;
 const delB=`<button class="ib del" data-a="del" aria-label="Delete" title="Delete">${I.del}</button>`;
 const repB=t=>t.job?`<span class="rep" title="House job"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/></svg>${esc(jobs.get(t.job)?every(jobs.get(t.job)):'House job')}</span>`:'';
-const rowAll=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}${t.due?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts">${star(t)}<button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button>${delB}</div></li>`;
+const tomorrow=()=>shift(1);
+const rowAll=t=>{const tm=t.due===tomorrow();return`<li class="${cls(t)} na" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}${t.due&&!tm?`<span class="meta">Planned for ${esc(pISO(t.due).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'}))}</span>`:''}</div></div><div class="acts"><button class="ib tmw" data-a="tomorrow" aria-pressed="${tm}" aria-label="${tm?'Planned for tomorrow. Tap to undo':'Do this tomorrow'}" title="${tm?'Planned for tomorrow (tap to undo)':'Do tomorrow'}">${I.tmw}</button><button class="ib sun" data-a="today" aria-label="Work on this today" title="Work on this today">${I.sun}</button>${delB}</div></li>`};
 const rowToday=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}</div></div><div class="acts">${t.done?'':star(t)+`<button class="ib" data-a="all" aria-label="Move back to All tasks" title="Move back to All tasks">${I.back}</button>`}${delB}</div></li>`;
+const rowDoneAll=t=>{const dd=iso(new Date(t.doneAt||Date.now()));return`<li class="${cls(t)} na" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<span class="meta">${t.closed?'Closed':'Done'} ${esc(dd===today()?'today':dayName(dd))}</span></div><div class="acts">${delB}</div></li>`};
 const rowDone=t=>{const dd=iso(new Date(t.doneAt||Date.now()));return`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<span class="meta">${t.closed?'Closed':'Done'} ${esc(dd===today()?'today':dayName(dd))}</span></div><div class="acts">${delB}</div></li>`};
-const rowFollow=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}"><div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}<span class="meta late">Not finished ${esc(dayName(t.due))}</span></div><div class="acts"><button class="chip today" data-a="today">Do today</button><button class="chip" data-a="all">Back to All tasks</button><button class="chip" data-a="close">Close it off</button>${delB}</div></div></li>`;
+const rowFollow=t=>`<li class="${cls(t)}" data-id="${esc(t.id)}">${ck(t)}<div class="tx">${ti(t)}<div class="mrow">${tag(t)}${repB(t)}<span class="meta late">Not finished ${esc(dayName(t.due))}</span></div><div class="acts"><button class="chip today" data-a="today">Do today</button><button class="chip" data-a="all">Back to All tasks</button><button class="chip" data-a="close">Close it off</button>${delB}</div></div></li>`;
 const group=(h,a,r,extra='')=>a.length?`<h3><span>${esc(h)}</span><span>${a.length}</span></h3><ul class="${extra}">${a.map(r).join('')}</ul>`:'';
 const ART={
  today:'<svg width="96" height="80" viewBox="0 0 96 80"><circle cx="48" cy="42" r="22" fill="var(--sun)"/><g stroke="var(--coral)" stroke-width="5" stroke-linecap="round"><path d="M48 6v6M48 72v4M12 42h6M78 42h6M22 16l4 4M70 64l4 4M74 16l-4 4M26 64l-4 4"/></g><path d="M38 42l7 7 13-14" fill="none" stroke="#151a2b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -332,9 +335,10 @@ function render(){
     if(!td.length&&!dn.length)h+=picker(true);
     else{h+=group('Today',td,rowToday)+group('Done today',dn,rowDone);h+=picking?picker(false):`<button class="more" data-a="pickopen">+ Pick more from All tasks</button>`}
   }else if(view==='all'){
-    const a=sort(v.filter(isAll)),d=v.filter(x=>x.done).sort((x,y)=>(y.doneAt||0)-(x.doneAt||0)).slice(0,40);
-    h=a.length?group('To do',a,rowAll):emptyBox('all','A fresh start','Add a task above to get going.');
-    h+=group('Completed',d,rowDone);
+    const tm=sort(v.filter(x=>isAll(x)&&x.due===tomorrow())),a=sort(v.filter(x=>isAll(x)&&x.due!==tomorrow())),d=v.filter(x=>x.done).sort((x,y)=>(y.doneAt||0)-(x.doneAt||0)).slice(0,40);
+    h=tm.length||a.length?group('Tomorrow',tm,rowAll)+group('To do',a,rowAll):emptyBox('all','A fresh start','Add a task above to get going.');
+    if(tm.length)h=`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Tasks planned for tomorrow move into Today on their own.</p>`+h;
+    h+=group('Completed',d,rowDoneAll);
   }else if(view==='people'){h=peopleView();
   }else if(view==='house'){h=houseView();
   }else{
@@ -402,6 +406,7 @@ $('#list').addEventListener('click',e=>{
   if(a==='star')return upd(id,{pri:t.pri?0:1});
   if(a==='cat'){upd(id,{cat:catOf(t)==='work'?'personal':'work'});return}
   if(a==='today'){upd(id,{due:today()});return toast('Moved to Today')}
+  if(a==='tomorrow'){const on=t.due===tomorrow();upd(id,{due:on?null:tomorrow()});return toast(on?'No longer planned for tomorrow':'Planned for tomorrow — it’ll be in Today')}
   if(a==='all'){upd(id,{due:null});return toast('Moved back to All tasks')}
   if(a==='close'){upd(id,{done:true,closed:true,doneAt:Date.now()});return toast('Closed off')}
   if(e.target.closest('.ti'))editTitle(e.target.closest('.ti'));
