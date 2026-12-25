@@ -364,28 +364,39 @@ let mSet=false,mAsOf=new Date();
 const SYD='Australia/Sydney';
 function tzOffset(ms){const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:SYD,hourCycle:'h23',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(new Date(ms)).map(x=>[x.type,x.value]));return Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second)-ms}
 function sydMidnight(s){const[y,m,d]=s.split('-').map(Number),g=Date.UTC(y,m-1,d);let t=g-tzOffset(g);t=g-tzOffset(t);return new Date(t)}
-function budgetNow(now=new Date()){const b=budget(),st=sydMidnight(b.start),ph=b.cents/FREQ[b.per][1];
-  const hours=Math.max(0,(now-st)/36e5),allow=Math.round(hours*ph);
-  const spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
-  const from=iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()-6)),week=[...spends.values()].filter(x=>x.date>=from&&x.date>=b.start).reduce((a,x)=>a+x.cents,0);
-  /* Over-spending: when spending goes past what you have, the extra becomes an over-spend to pay back.
-     While any is owed, 1/3 of the money coming in pays it off and 2/3 is yours to spend.
-     Worked through in time order: money comes in by the hour, each spend lands when it was added. */
-  const at=x=>{const c=+x.created;return c&&iso(new Date(c))===x.date?c:+sydMidnight(x.date)+12*36e5};
-  const ev=[...spends.values()].filter(x=>x.date>=b.start).map(x=>[Math.max(+st,at(x)),x.cents]).filter(e=>e[0]<=+now).sort((x,y)=>x[0]-y[0]);
-  let A=0,D=0,t=+st;
-  const earn=x=>{if(x<=0)return;if(D>0){const x1=Math.min(x,3*D);D-=x1/3;A+=x1*2/3;x-=x1;if(D<1e-9)D=0}A+=x};
-  for(const[when,c]of ev){earn((when-t)/36e5*ph);t=when;
+/* Over-spending: when spending goes past what you have, the extra becomes an over-spend to pay back.
+   While any is owed, 1/3 of the money coming in pays it off and 2/3 is yours to spend.
+   Daily fresh start: at midnight (Sydney), if nothing is owed, the spending list is cleared and what you have left
+   is carried over as the new starting amount (stored on the budget as carry + from).
+   Worked through in time order from the last fresh start: money comes in by the hour, each spend lands when it was added. */
+const sydDate=ms=>new Intl.DateTimeFormat('en-CA',{timeZone:SYD,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
+const spendAt=x=>{const c=+x.created;return c&&sydDate(c)===x.date?c:+sydMidnight(x.date)+12*36e5};
+function base(b){const st=+sydMidnight(b.start);if(b.from&&b.from>b.start&&Number.isFinite(b.carry))return{t0:Math.max(st,+sydMidnight(b.from)),A:Math.max(0,b.carry)};return{t0:st,A:0}}
+function simulate(b,until){const ph=b.cents/FREQ[b.per][1],o=base(b);
+  const ev=[...spends.values()].filter(x=>x.date>=b.start).map(x=>[Math.max(o.t0,spendAt(x)),x.cents]).filter(e=>e[0]<=until).sort((x,y)=>x[0]-y[0]);
+  let A=o.A,D=0,t=o.t0,earned=0,spent=0;
+  const earn=x=>{if(x<=0)return;earned+=x;if(D>0){const x1=Math.min(x,3*D);D-=x1/3;A+=x1*2/3;x-=x1;if(D<1e-9)D=0}A+=x};
+  for(const[when,c]of ev){earn((when-t)/36e5*ph);t=when;spent+=c;
     if(c>=0){if(c<=A)A-=c;else{D+=c-A;A=0}}
     else{const r=-c,pay=Math.min(D,r);D-=pay;A+=r-pay}}
-  if(+now>t)earn((+now-t)/36e5*ph);
-  const left=Math.round(A),debt=Math.round(D);
-  return{b,ph,hours,allow,spent,left,debt,week,started:now>=st}}
+  if(until>t)earn((until-t)/36e5*ph);
+  return{A,D,earned,spent,carry:o.A,t0:o.t0,ph}}
+function budgetNow(now=new Date()){const b=budget(),st=sydMidnight(b.start),r=simulate(b,+now);
+  return{b,ph:r.ph,left:Math.round(r.A),debt:Math.round(r.D),carry:Math.round(r.carry),earned:Math.round(r.earned),spent:r.spent,since:r.t0,started:now>=st}}
+/* at each midnight with nothing owed: clear the list and carry what's left. Catches up on missed midnights too. */
+let resetKey='';
+function dailyReset(){if(!dataReady())return;const b=budget(),todayS=sydDate(Date.now());if(todayS<=b.start)return;
+  const key=todayS+'|'+spends.size+'|'+JSON.stringify(budgets.get('plan')||null);if(key===resetKey)return;resetKey=key;
+  const floor=b.from&&b.from>b.start?b.from:b.start;
+  for(let d=todayS,i=0;d>floor&&i<800;i++){const M=+sydMidnight(d),r=simulate(b,M);
+    if(r.D===0){const old=[...spends.values()].filter(x=>x.date>=b.start?spendAt(x)<M:true);
+      S.put('budget',{...(budgets.get('plan')||BUDGET0),id:'plan',carry:Math.round(r.A*100)/100,from:d});old.forEach(x=>S.del('spend',x.id));resetKey='';return}
+    const p=new Date(M-12*36e5);d=sydDate(+p)}}
 function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.debt>0;
   const fmtD=d=>d.toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
   const card=`<div class="mcard${neg?' neg':''}"><small>Spending money left</small><div class="big">${money(m.left)}</div>${neg?`<div class="mdebt">Over-spent ${money(m.debt)} · paying back 1/3 of new money</div>`:''}
     ${m.started?'':`<div class="meta">Your budget starts ${esc(fmtD(pISO(b.start)))}</div>`}
-    <div class="mst"><span><b>${money(m.allow)}</b>budget so far</span><span><b>${money(m.spent)}</b>spent in total</span><span><b>${money(m.week)}</b>spent in the last 7 days</span></div>
+    ${(()=>{const sinceS=sydDate(m.since),lbl=sinceS===sydDate(Date.now())?'today':'since '+pISO(sinceS).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});return`<div class="mst"><span><b>${money(m.carry)}</b>carried over</span><span><b>${money(m.earned)}</b>added ${esc(lbl)}</span><span><b>${money(m.spent)}</b>spent ${esc(lbl)}</span></div>`})()}
     <div class="masof">Updated ${esc(mAsOf.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'}))} · refreshes every hour<button class="lnk" data-a="mset">${mSet?'Hide budget settings':'Budget settings'}</button></div></div>`;
   const set=mSet?`<form class="jform" id="mbud" autocomplete="off"><b>Budget</b><div class="r"><span>$</span><input id="mba" inputmode="decimal" value="${(b.cents/100).toFixed(2)}" aria-label="Budget amount" style="width:110px"><span>every</span><select id="mbp" aria-label="How often">${Object.keys(FREQ).map(k=>`<option value="${k}"${b.per===k?' selected':''}>${FREQ[k][0]}</option>`).join('')}</select><span>starting</span><input type="date" id="mbs" value="${esc(b.start)}" aria-label="Start date"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Save budget</button></div></form>`:'';
   const form=`<form class="jform" id="mform" autocomplete="off"><div class="r"><span>$</span><input id="ma" data-keep inputmode="decimal" placeholder="0.00" aria-label="Amount spent" style="width:110px"><input id="mn" data-keep placeholder="What for? (optional)" aria-label="What for" style="flex:1;min-width:140px" maxlength="80"></div><div class="r" style="justify-content:flex-end"><button class="btn p" type="submit">Add spending</button></div></form>`;
@@ -394,7 +405,7 @@ function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.debt>0;
   return card+set+form+rows}
 $('#list').addEventListener('submit',e=>{if(e.target.id==='mform'){e.preventDefault();const c=toCents($('#ma').value);if(!Number.isFinite(c)||c===0||Math.abs(c)>10000000){toast('Enter an amount, like 12.50');return $('#ma').focus()}
     const d=today();S.put('spend',{id:uid('s'),cents:c,note:$('#mn').value.trim().replace(/\s+/g,' ').slice(0,80),date:d,created:Date.now()});$('#ma').value='';$('#mn').value='';mAsOf=new Date();render();toast((()=>{const n=budgetNow();return`${c<0?'Refund':'Spent'} ${money(Math.abs(c))} · ${money(n.left)} left${n.debt?` · ${money(n.debt)} over`:''}`})());$('#ma')?.focus();return}
-  if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();S.put('budget',{id:'plan',cents:c,per:FREQ[$('#mbp').value]?$('#mbp').value:'fortnight',start:st});mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
+  if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();{const old=budgets.get('plan')||{},nb={...old,id:'plan',cents:c,per:FREQ[$('#mbp').value]?$('#mbp').value:'fortnight',start:st};if(old.start!==st){delete nb.from;delete nb.carry}S.put('budget',nb)}mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
 
 /* ---------- people: a daily, weighted draw ---------- */
 const PDAYS=d=>d?Math.max(0,Math.round((pISO(today())-pISO(d))/864e5)):null;
@@ -435,7 +446,7 @@ function logContact(pid,o){const p=people.get(pid);if(!p)return;undoP={...p,hist
   const d=draws.get(today());if(d&&d.pid===pid&&!d.outcome)S.put('draw',{...d,outcome:o==='c'?'contacted':'tried'})}
 
 function render(){
-  carryOver();
+  carryOver();dailyReset();
   const v=[...tasks.values()],c=counts(),t=today();let h='';
   if(view==='today'){
     const td=sort(v.filter(isToday)),dn=v.filter(x=>x.done&&x.due===t&&x.doneAt&&iso(new Date(x.doneAt))===t);

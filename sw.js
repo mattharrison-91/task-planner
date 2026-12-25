@@ -1,5 +1,5 @@
 // Keeps the app working offline. Bump VERSION when you change any file below.
-const VERSION = 'planner-v16';
+const VERSION = 'planner-v17';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'vendor/supabase.js', 'vendor/jakarta.woff2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

@@ -38,7 +38,9 @@ The key stays on Supabase's servers. When you send a message, the app passes you
 
 The **Money** tab shows how much spending money you have left. Your budget builds up by the hour: the hours (with decimals) since midnight Sydney time on the start date × your budget per hour, minus everything you've spent since the start date. Under **Budget settings** you enter the amount and how often you get it (day, week, fortnight, month or year) and the app works out the hourly rate, for example $170 a fortnight = $170 ÷ 336 hours. It refreshes every hour.
 
-If you spend more than you have, the extra shows in small red text under the total as an over-spend. Until it's paid back, 1/3 of the money coming in pays it off and the other 2/3 is yours to spend. A refund pays off the over-spend first. To log a refund, enter a minus amount (like −20).
+If you spend more than you have, the extra shows in small red text under the total as an over-spend. Until it's paid back, 1/3 of the money coming in pays it off and the other 2/3 is yours to spend. A refund pays off the over-spend first.
+
+Each midnight (Sydney time), if you don't owe any over-spend, the spending list clears and whatever you have left carries over as your new starting amount, which keeps growing at your hourly rate. While you owe an over-spend the list stays until the midnight after it's paid off. To log a refund, enter a minus amount (like −20).
 
 If you set up sync before the Money tab existed, run [`supabase/schema.sql`](supabase/schema.sql) once more in the SQL Editor so spending can sync.
 
