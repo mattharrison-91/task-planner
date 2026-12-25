@@ -368,10 +368,22 @@ function budgetNow(now=new Date()){const b=budget(),st=sydMidnight(b.start),ph=b
   const hours=Math.max(0,(now-st)/36e5),allow=Math.round(hours*ph);
   const spent=[...spends.values()].filter(x=>x.date>=b.start).reduce((a,x)=>a+x.cents,0);
   const from=iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()-6)),week=[...spends.values()].filter(x=>x.date>=from&&x.date>=b.start).reduce((a,x)=>a+x.cents,0);
-  return{b,ph,hours,allow,spent,left:allow-spent,week,started:now>=st}}
-function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.left<0;
+  /* Over-spending: when spending goes past what you have, the extra becomes an over-spend to pay back.
+     While any is owed, 1/3 of the money coming in pays it off and 2/3 is yours to spend.
+     Worked through in time order: money comes in by the hour, each spend lands when it was added. */
+  const at=x=>{const c=+x.created;return c&&iso(new Date(c))===x.date?c:+sydMidnight(x.date)+12*36e5};
+  const ev=[...spends.values()].filter(x=>x.date>=b.start).map(x=>[Math.max(+st,at(x)),x.cents]).filter(e=>e[0]<=+now).sort((x,y)=>x[0]-y[0]);
+  let A=0,D=0,t=+st;
+  const earn=x=>{if(x<=0)return;if(D>0){const x1=Math.min(x,3*D);D-=x1/3;A+=x1*2/3;x-=x1;if(D<1e-9)D=0}A+=x};
+  for(const[when,c]of ev){earn((when-t)/36e5*ph);t=when;
+    if(c>=0){if(c<=A)A-=c;else{D+=c-A;A=0}}
+    else{const r=-c,pay=Math.min(D,r);D-=pay;A+=r-pay}}
+  if(+now>t)earn((+now-t)/36e5*ph);
+  const left=Math.round(A),debt=Math.round(D);
+  return{b,ph,hours,allow,spent,left,debt,week,started:now>=st}}
+function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.debt>0;
   const fmtD=d=>d.toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'});
-  const card=`<div class="mcard${neg?' neg':''}"><small>${neg?'Over budget':'Spending money left'}</small><div class="big">${money(m.left)}</div>
+  const card=`<div class="mcard${neg?' neg':''}"><small>Spending money left</small><div class="big">${money(m.left)}</div>${neg?`<div class="mdebt">Over-spent ${money(m.debt)} · paying back 1/3 of new money</div>`:''}
     ${m.started?'':`<div class="meta">Your budget starts ${esc(fmtD(pISO(b.start)))}</div>`}
     <div class="mst"><span><b>${money(m.allow)}</b>budget so far</span><span><b>${money(m.spent)}</b>spent in total</span><span><b>${money(m.week)}</b>spent in the last 7 days</span></div>
     <div class="masof">Updated ${esc(mAsOf.toLocaleTimeString('en-AU',{hour:'numeric',minute:'2-digit'}))} · refreshes every hour<button class="lnk" data-a="mset">${mSet?'Hide budget settings':'Budget settings'}</button></div></div>`;
@@ -381,7 +393,7 @@ function moneyView(){const m=budgetNow(mAsOf),b=m.b,neg=m.left<0;
   const rows=list.length?`<h3><span>Spending</span><span>${list.length}</span></h3><ul>`+list.slice(0,200).map(x=>`<li class="hj ms" data-sid="${esc(x.id)}"><div class="amt${x.cents<0?' ref':''}">${money(x.cents)}</div><div><div class="nm">${esc(x.note||(x.cents<0?'Refund':'Spending'))}</div><div class="meta">${esc(pISO(x.date).toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short',year:'numeric'}))}${x.date<b.start?' · before your budget started, not counted':''}</div></div><div class="acts"><button class="ib del" data-a="mdel" aria-label="Remove ${esc(money(x.cents))}" title="Remove">${I.del}</button></div></li>`).join('')+'</ul>':`<p style="color:var(--mut);font-size:14px;margin:14px 4px 0">Add what you spend and the total above keeps track. A minus amount (like −20) counts as a refund.</p>`;
   return card+set+form+rows}
 $('#list').addEventListener('submit',e=>{if(e.target.id==='mform'){e.preventDefault();const c=toCents($('#ma').value);if(!Number.isFinite(c)||c===0||Math.abs(c)>10000000){toast('Enter an amount, like 12.50');return $('#ma').focus()}
-    const d=today();S.put('spend',{id:uid('s'),cents:c,note:$('#mn').value.trim().replace(/\s+/g,' ').slice(0,80),date:d,created:Date.now()});$('#ma').value='';$('#mn').value='';mAsOf=new Date();render();toast(`${c<0?'Refund':'Spent'} ${money(Math.abs(c))} · ${money(budgetNow().left)} left`);$('#ma')?.focus();return}
+    const d=today();S.put('spend',{id:uid('s'),cents:c,note:$('#mn').value.trim().replace(/\s+/g,' ').slice(0,80),date:d,created:Date.now()});$('#ma').value='';$('#mn').value='';mAsOf=new Date();render();toast((()=>{const n=budgetNow();return`${c<0?'Refund':'Spent'} ${money(Math.abs(c))} · ${money(n.left)} left${n.debt?` · ${money(n.debt)} over`:''}`})());$('#ma')?.focus();return}
   if(e.target.id==='mbud'){e.preventDefault();const c=toCents($('#mba').value),st=$('#mbs').value;if(!Number.isFinite(c)||c<=0||c>10000000){toast('Enter a budget amount');return $('#mba').focus()}if(!/^\d{4}-\d{2}-\d{2}$/.test(st))return $('#mbs').focus();S.put('budget',{id:'plan',cents:c,per:FREQ[$('#mbp').value]?$('#mbp').value:'fortnight',start:st});mSet=false;mAsOf=new Date();render();toast('Budget saved')}});
 
 /* ---------- people: a daily, weighted draw ---------- */
@@ -442,7 +454,7 @@ function render(){
   const kept=[...document.querySelectorAll('#list [data-keep]')].map(x=>[x.id,x.value]),focused=document.activeElement?.closest?.('#list')?document.activeElement.id:null;
   $('#list').innerHTML=h;
   for(const[id,v]of kept){const x=document.getElementById(id);if(x&&x.value!==v)x.value=v}if(focused)document.getElementById(focused)?.focus({preventScroll:true});
-  for(const k of['all','today'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';{const m=budgetNow(mAsOf);$('#c-money').textContent=spends.size||budgets.size?money(m.left).replace(/\.\d\d$/,''):'';$('#c-money').classList.toggle('neg',m.left<0)}
+  for(const k of['all','today'])$('#c-'+k).textContent=c[k]?c[k]:'';$('#c-people').textContent=people.size||'';$('#c-house').textContent=jobs.size||'';{const m=budgetNow(mAsOf);$('#c-money').textContent=spends.size||budgets.size?money(m.left).replace(/\.\d\d$/,''):'';$('#c-money').classList.toggle('neg',m.debt>0)}
   const tot=c.today+c.doneToday;$('#prog').textContent=cheer(c.doneToday,tot);$('#rg').style.strokeDashoffset=169.6*(1-(tot?c.doneToday/tot:0));$('#rt').textContent=tot?Math.round(100*c.doneToday/tot)+'%':'–';$('#ringw').setAttribute('aria-label',`Today: ${c.doneToday} of ${tot} done`);
   $('#actions').innerHTML=view==='all'&&c.done?'<button id="clr">Clear completed</button>':'';
   justId=null;

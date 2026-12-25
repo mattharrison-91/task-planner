@@ -266,3 +266,5 @@ nav small.neg{background:var(--coral);color:#fff}
 .jform>b{font-size:15px}
 .ms{grid-template-columns:auto minmax(0,1fr) auto}
 .ms .amt{min-width:76px;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}.ms .amt.ref{color:var(--pers)}
+
+.mdebt{font-size:13px;font-weight:600;color:var(--coral);margin-top:-2px}
