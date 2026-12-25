@@ -268,3 +268,8 @@ nav small.neg{background:var(--coral);color:#fff}
 .ms .amt{min-width:76px;font-weight:800;font-size:16px;font-variant-numeric:tabular-nums}.ms .amt.ref{color:var(--pers)}
 
 .mdebt{font-size:13px;font-weight:600;color:var(--coral);margin-top:-2px}
+.mpay label{flex-basis:100%}
+.mpay{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:4px;font-size:13px;color:var(--mut);font-weight:600}
+.mpay input{font:inherit;font-size:16px;width:90px;min-height:38px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.mpay .btn{min-height:38px}
+.ms .amt.pay{color:var(--mut)}
